@@ -1,0 +1,757 @@
+// =============================================================================
+// Service Marketplace (Australia) — database schema
+//
+// Conventions
+// - Table/column names are snake_case (@@map / @map); Prisma models stay PascalCase.
+// - Primary keys are time-ordered UUIDv7 (good index locality, safe to expose).
+// - All timestamps are timestamptz, stored in UTC.
+// - Money is integer cents (AUD). No floats for money.
+// - Phone numbers are E.164 strings (+614xxxxxxxx).
+// - Every foreign key has an index.
+//
+// Raw SQL added in the first migration (Prisma can't express these):
+// - Partial unique: one PENDING provider application per user.
+// - Partial unique: one APPROVED job request per job.
+// - CHECK constraints: postcode is 4 digits, cents >= 0, lat/lng ranges.
+// - RLS enabled on every table with no policies, so the Supabase Data API
+//   (anon key) can't read anything. The backend connects as the table owner.
+// - Append-only trigger on admin_audit_logs (no UPDATE/DELETE).
+// =============================================================================
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+  runtime      = "nodejs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// -----------------------------------------------------------------------------
+// Enums
+// -----------------------------------------------------------------------------
+
+enum AustralianState {
+  NSW
+  VIC
+  QLD
+  WA
+  SA
+  TAS
+  ACT
+  NT
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED // set by admin
+  DELETED // personal data anonymised; row kept for records
+}
+
+enum ProviderApplicationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ProviderStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum ApplicationDocumentType {
+  ID_DOCUMENT
+  LICENCE
+  INSURANCE
+}
+
+enum JobStatus {
+  OPEN
+  ASSIGNED
+  COMPLETED
+  CANCELLED
+}
+
+enum JobRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED // rejected by job owner
+  AUTO_REJECTED // another provider was approved, or job was cancelled
+  WITHDRAWN // withdrawn by provider
+}
+
+enum ChatRoomStatus {
+  OPEN
+  CLOSED
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  LOCATION
+  SYSTEM // e.g. "Chat ended", "Job marked completed"
+}
+
+enum ReportReason {
+  SPAM
+  HARASSMENT
+  SCAM_OR_FRAUD
+  INAPPROPRIATE_CONTENT
+  NO_SHOW
+  UNSAFE_BEHAVIOUR
+  OTHER
+}
+
+enum ReportStatus {
+  OPEN
+  IN_REVIEW
+  RESOLVED
+  DISMISSED
+}
+
+enum NotificationType {
+  PROVIDER_APPLICATION_APPROVED
+  PROVIDER_APPLICATION_REJECTED
+  JOB_REQUEST_RECEIVED
+  JOB_REQUEST_APPROVED
+  JOB_REQUEST_REJECTED
+  CHAT_MESSAGE
+  CHAT_CLOSED
+  JOB_COMPLETED
+  JOB_CANCELLED
+}
+
+enum DevicePlatform {
+  IOS
+  ANDROID
+}
+
+enum LegalDocumentType {
+  TERMS_OF_SERVICE
+  PRIVACY_POLICY
+}
+
+enum AdminRole {
+  SUPER_ADMIN // can manage other admins
+  ADMIN
+  MODERATOR // reports and users only; no provider approvals
+}
+
+enum SecurityIncidentSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum SecurityIncidentStatus {
+  DETECTED
+  INVESTIGATING
+  CONTAINED
+  NOTIFIED // OAIC / affected individuals notified (NDB scheme)
+  CLOSED
+}
+
+// -----------------------------------------------------------------------------
+// Users (mobile: users and providers)
+// -----------------------------------------------------------------------------
+
+model User {
+  id        String           @id @default(uuid(7)) @db.Uuid
+  googleSub String?          @unique @map("google_sub") // null after deletion
+  email     String?          @unique // null after deletion
+  name      String
+  photoKey  String?          @map("photo_key") // storage object key
+  phone     String? // E.164
+  suburb    String?
+  state     AustralianState?
+  postcode  String?          @db.Char(4)
+  timezone  String           @default("Australia/Sydney") // IANA zone for display
+  status    UserStatus       @default(ACTIVE)
+
+  suspendedAt     DateTime? @map("suspended_at") @db.Timestamptz
+  suspendedReason String?   @map("suspended_reason")
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz
+  lastSeenAt      DateTime? @map("last_seen_at") @db.Timestamptz
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  sessions             UserSession[]
+  legalAcceptances     LegalAcceptance[]
+  providerProfile      ProviderProfile?
+  providerApplications ProviderApplication[]
+  jobs                 Job[]                 @relation("JobOwner")
+  assignedJobs         Job[]                 @relation("JobAssignedProvider")
+  jobRequests          JobRequest[]
+  chatRoomsAsOwner     ChatRoom[]            @relation("ChatRoomOwner")
+  chatRoomsAsProvider  ChatRoom[]            @relation("ChatRoomProvider")
+  chatRoomsClosed      ChatRoom[]            @relation("ChatRoomClosedBy")
+  messages             Message[]
+  blocksMade           UserBlock[]           @relation("Blocker")
+  blocksReceived       UserBlock[]           @relation("Blocked")
+  reportsMade          Report[]              @relation("Reporter")
+  reportsReceived      Report[]              @relation("ReportedUser")
+  notifications        Notification[]
+  deviceTokens         DeviceToken[]
+
+  @@index([status])
+  @@map("users")
+}
+
+// Refresh tokens for mobile users. Only a hash of the token is stored.
+// familyId groups rotated tokens; reuse of a revoked token revokes the family.
+model UserSession {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash")
+  familyId   String    @map("family_id") @db.Uuid
+  userAgent  String?   @map("user_agent")
+  ipAddress  String?   @map("ip_address")
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  lastUsedAt DateTime? @map("last_used_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("user_sessions")
+}
+
+// -----------------------------------------------------------------------------
+// Legal content (versioned; never hard-coded)
+// -----------------------------------------------------------------------------
+
+model LegalDocument {
+  id          String            @id @default(uuid(7)) @db.Uuid
+  type        LegalDocumentType
+  version     String // e.g. "2026-10-01"
+  title       String
+  contentMd   String            @map("content_md") // Markdown body
+  publishedAt DateTime?         @map("published_at") @db.Timestamptz // null = draft
+  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz
+
+  acceptances LegalAcceptance[]
+
+  @@unique([type, version])
+  @@index([type, publishedAt(sort: Desc)])
+  @@map("legal_documents")
+}
+
+model LegalAcceptance {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  legalDocumentId String   @map("legal_document_id") @db.Uuid
+  acceptedAt      DateTime @default(now()) @map("accepted_at") @db.Timestamptz
+  ipAddress       String?  @map("ip_address")
+  userAgent       String?  @map("user_agent")
+
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  legalDocument LegalDocument @relation(fields: [legalDocumentId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, legalDocumentId])
+  @@index([legalDocumentId])
+  @@map("legal_acceptances")
+}
+
+// -----------------------------------------------------------------------------
+// Categories
+// -----------------------------------------------------------------------------
+
+model Category {
+  id                    String            @id @default(uuid(7)) @db.Uuid
+  slug                  String            @unique
+  name                  String
+  icon                  String?
+  sortOrder             Int               @default(0) @map("sort_order")
+  isActive              Boolean           @default(true) @map("is_active")
+  // States where a trade licence is required for this category.
+  // Empty = no licence required anywhere.
+  licenceRequiredStates AustralianState[] @map("licence_required_states")
+  createdAt             DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt             DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+
+  jobs                  Job[]
+  providerCategories    ProviderCategory[]
+  applicationLicences   ProviderLicence[]
+  applicationCategories ProviderApplicationCategory[]
+
+  @@index([isActive, sortOrder])
+  @@map("categories")
+}
+
+// -----------------------------------------------------------------------------
+// Provider application (Become a Provider) — full history kept
+// -----------------------------------------------------------------------------
+
+model ProviderApplication {
+  id     String                    @id @default(uuid(7)) @db.Uuid
+  userId String                    @map("user_id") @db.Uuid
+  status ProviderApplicationStatus @default(PENDING)
+
+  // Personal details as submitted
+  legalName String          @map("legal_name")
+  phone     String // E.164
+  suburb    String
+  state     AustralianState
+  postcode  String          @db.Char(4)
+  bio       String?
+
+  // ABN (11 digits, checksum validated) and ABN Lookup snapshot
+  abn               String    @db.Char(11)
+  abnEntityName     String?   @map("abn_entity_name")
+  abnStatus         String?   @map("abn_status") // e.g. "Active"
+  abnGstRegistered  Boolean?  @map("abn_gst_registered")
+  abnLookupResponse Json?     @map("abn_lookup_response")
+  abnCheckedAt      DateTime? @map("abn_checked_at") @db.Timestamptz
+
+  // Insurance (optional)
+  insuranceProvider     String?   @map("insurance_provider")
+  insurancePolicyNumber String?   @map("insurance_policy_number")
+  insuranceExpiresAt    DateTime? @map("insurance_expires_at") @db.Date
+
+  // Review
+  reviewedById    String?   @map("reviewed_by_id") @db.Uuid
+  reviewedAt      DateTime? @map("reviewed_at") @db.Timestamptz
+  rejectionReason String?   @map("rejection_reason")
+
+  submittedAt DateTime @default(now()) @map("submitted_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  user            User                          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy      Admin?                        @relation(fields: [reviewedById], references: [id], onDelete: SetNull)
+  categories      ProviderApplicationCategory[]
+  licences        ProviderLicence[]
+  documents       ApplicationDocument[]
+  approvedProfile ProviderProfile?              @relation("ApprovedApplication")
+
+  @@index([userId])
+  @@index([status, submittedAt])
+  @@index([reviewedById])
+  @@map("provider_applications")
+}
+
+model ProviderApplicationCategory {
+  applicationId String @map("application_id") @db.Uuid
+  categoryId    String @map("category_id") @db.Uuid
+
+  application ProviderApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  category    Category            @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@id([applicationId, categoryId])
+  @@index([categoryId])
+  @@map("provider_application_categories")
+}
+
+// Trade licence, per category and state, as submitted on an application.
+model ProviderLicence {
+  id            String          @id @default(uuid(7)) @db.Uuid
+  applicationId String          @map("application_id") @db.Uuid
+  categoryId    String          @map("category_id") @db.Uuid
+  state         AustralianState
+  licenceNumber String          @map("licence_number")
+  licenceClass  String?         @map("licence_class")
+  expiresAt     DateTime?       @map("expires_at") @db.Date
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz
+
+  application ProviderApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  category    Category            @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@unique([applicationId, categoryId, state])
+  @@index([categoryId])
+  @@map("provider_licences")
+}
+
+// Files are in the PRIVATE bucket/prefix. Only the object key is stored.
+// Admins get short-lived signed URLs. purgeAfter is set on rejection
+// (rejectedAt + ID_DOCUMENT_RETENTION_DAYS_REJECTED); a job deletes the
+// object and sets purgedAt.
+model ApplicationDocument {
+  id            String                  @id @default(uuid(7)) @db.Uuid
+  applicationId String                  @map("application_id") @db.Uuid
+  type          ApplicationDocumentType
+  storageKey    String                  @unique @map("storage_key")
+  mimeType      String                  @map("mime_type")
+  sizeBytes     Int                     @map("size_bytes")
+  purgeAfter    DateTime?               @map("purge_after") @db.Timestamptz
+  purgedAt      DateTime?               @map("purged_at") @db.Timestamptz
+  createdAt     DateTime                @default(now()) @map("created_at") @db.Timestamptz
+
+  application ProviderApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId])
+  @@index([purgeAfter])
+  @@map("application_documents")
+}
+
+// -----------------------------------------------------------------------------
+// Provider profile (exists only once an application has been approved)
+// -----------------------------------------------------------------------------
+
+model ProviderProfile {
+  userId                String         @id @map("user_id") @db.Uuid
+  status                ProviderStatus @default(ACTIVE)
+  bio                   String?
+  abn                   String         @db.Char(11)
+  gstRegistered         Boolean        @default(false) @map("gst_registered")
+  approvedApplicationId String         @unique @map("approved_application_id") @db.Uuid
+  approvedAt            DateTime       @map("approved_at") @db.Timestamptz
+  suspendedAt           DateTime?      @map("suspended_at") @db.Timestamptz
+  suspendedReason       String?        @map("suspended_reason")
+  createdAt             DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt             DateTime       @updatedAt @map("updated_at") @db.Timestamptz
+
+  user                User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  approvedApplication ProviderApplication @relation("ApprovedApplication", fields: [approvedApplicationId], references: [id], onDelete: Restrict)
+  categories          ProviderCategory[]
+
+  @@index([status])
+  @@map("provider_profiles")
+}
+
+model ProviderCategory {
+  providerId String @map("provider_id") @db.Uuid
+  categoryId String @map("category_id") @db.Uuid
+
+  provider ProviderProfile @relation(fields: [providerId], references: [userId], onDelete: Cascade)
+  category Category        @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@id([providerId, categoryId])
+  @@index([categoryId])
+  @@map("provider_categories")
+}
+
+// -----------------------------------------------------------------------------
+// Jobs
+// -----------------------------------------------------------------------------
+
+// Public fields only. The exact address is in JobLocation and is returned
+// only to the owner and the assigned provider.
+model Job {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  ownerId     String    @map("owner_id") @db.Uuid
+  categoryId  String    @map("category_id") @db.Uuid
+  title       String
+  description String
+  status      JobStatus @default(OPEN)
+
+  // Budget (optional). AUD cents.
+  budgetCents       Int?    @map("budget_cents")
+  budgetIncludesGst Boolean @default(true) @map("budget_includes_gst")
+
+  // Public, approximate location
+  suburb    String
+  state     AustralianState
+  postcode  String          @db.Char(4)
+  approxLat Float           @map("approx_lat") // rounded/offset centre for map circle
+  approxLng Float           @map("approx_lng")
+
+  assignedProviderId String?   @map("assigned_provider_id") @db.Uuid
+  assignedAt         DateTime? @map("assigned_at") @db.Timestamptz
+  completedAt        DateTime? @map("completed_at") @db.Timestamptz
+  cancelledAt        DateTime? @map("cancelled_at") @db.Timestamptz
+  cancelReason       String?   @map("cancel_reason")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  owner            User         @relation("JobOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  assignedProvider User?        @relation("JobAssignedProvider", fields: [assignedProviderId], references: [id], onDelete: SetNull)
+  category         Category     @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  location         JobLocation?
+  images           JobImage[]
+  requests         JobRequest[]
+  chatRooms        ChatRoom[]
+  reports          Report[]
+
+  @@index([ownerId, createdAt(sort: Desc)])
+  @@index([assignedProviderId])
+  @@index([categoryId])
+  @@index([status, createdAt(sort: Desc)])
+  @@index([state, suburb])
+  @@index([postcode])
+  @@map("jobs")
+}
+
+// Exact address — private.
+model JobLocation {
+  jobId       String          @id @map("job_id") @db.Uuid
+  streetLine1 String          @map("street_line1")
+  streetLine2 String?         @map("street_line2")
+  suburb      String
+  state       AustralianState
+  postcode    String          @db.Char(4)
+  lat         Float
+  lng         Float
+  placeId     String?         @map("place_id") // Google Places ID
+  accessNotes String?         @map("access_notes") // e.g. gate code; shown after assignment
+
+  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@map("job_locations")
+}
+
+// EXIF/GPS stripped before upload. Only the object key is stored.
+model JobImage {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  jobId      String   @map("job_id") @db.Uuid
+  storageKey String   @unique @map("storage_key")
+  width      Int?
+  height     Int?
+  sortOrder  Int      @default(0) @map("sort_order")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, sortOrder])
+  @@map("job_images")
+}
+
+model JobRequest {
+  id         String           @id @default(uuid(7)) @db.Uuid
+  jobId      String           @map("job_id") @db.Uuid
+  providerId String           @map("provider_id") @db.Uuid // users.id of an approved provider
+  status     JobRequestStatus @default(PENDING)
+  message    String? // optional note from provider
+  decidedAt  DateTime?        @map("decided_at") @db.Timestamptz
+  createdAt  DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+
+  job      Job  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  provider User @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, providerId])
+  @@index([jobId, status])
+  @@index([providerId, createdAt(sort: Desc)])
+  @@map("job_requests")
+}
+
+// -----------------------------------------------------------------------------
+// Chat (one room per assignment; at most one OPEN room per job, enforced in SQL)
+// -----------------------------------------------------------------------------
+
+model ChatRoom {
+  id                 String         @id @default(uuid(7)) @db.Uuid
+  jobId              String         @map("job_id") @db.Uuid
+  ownerId            String         @map("owner_id") @db.Uuid
+  providerId         String         @map("provider_id") @db.Uuid
+  status             ChatRoomStatus @default(OPEN)
+  closedById         String?        @map("closed_by_id") @db.Uuid
+  closedAt           DateTime?      @map("closed_at") @db.Timestamptz
+  ownerLastReadAt    DateTime?      @map("owner_last_read_at") @db.Timestamptz
+  providerLastReadAt DateTime?      @map("provider_last_read_at") @db.Timestamptz
+  lastMessageAt      DateTime?      @map("last_message_at") @db.Timestamptz
+  createdAt          DateTime       @default(now()) @map("created_at") @db.Timestamptz
+
+  job      Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  owner    User      @relation("ChatRoomOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  provider User      @relation("ChatRoomProvider", fields: [providerId], references: [id], onDelete: Restrict)
+  closedBy User?     @relation("ChatRoomClosedBy", fields: [closedById], references: [id], onDelete: SetNull)
+  messages Message[]
+  reports  Report[]
+
+  @@index([jobId, createdAt(sort: Desc)])
+  @@index([ownerId, lastMessageAt(sort: Desc)])
+  @@index([providerId, lastMessageAt(sort: Desc)])
+  @@index([closedById])
+  @@map("chat_rooms")
+}
+
+model Message {
+  id        String      @id @default(uuid(7)) @db.Uuid // time-ordered: used as pagination cursor
+  roomId    String      @map("room_id") @db.Uuid
+  senderId  String?     @map("sender_id") @db.Uuid // null for SYSTEM messages
+  type      MessageType
+  body      String? // TEXT, or caption for IMAGE
+  imageKey  String?     @map("image_key") // IMAGE (EXIF stripped)
+  lat       Float? // LOCATION
+  lng       Float?
+  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz
+
+  room    ChatRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  sender  User?    @relation(fields: [senderId], references: [id], onDelete: SetNull)
+  reports Report[]
+
+  @@index([roomId, id(sort: Desc)])
+  @@index([senderId])
+  @@map("messages")
+}
+
+// -----------------------------------------------------------------------------
+// Safety: blocks and reports
+// -----------------------------------------------------------------------------
+
+model UserBlock {
+  blockerId String   @map("blocker_id") @db.Uuid
+  blockedId String   @map("blocked_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  blocker User @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked User @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@id([blockerId, blockedId])
+  @@index([blockedId])
+  @@map("user_blocks")
+}
+
+model Report {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  reporterId     String?      @map("reporter_id") @db.Uuid
+  reportedUserId String?      @map("reported_user_id") @db.Uuid
+  jobId          String?      @map("job_id") @db.Uuid
+  chatRoomId     String?      @map("chat_room_id") @db.Uuid
+  messageId      String?      @map("message_id") @db.Uuid
+  reason         ReportReason
+  details        String?
+  status         ReportStatus @default(OPEN)
+  resolvedById   String?      @map("resolved_by_id") @db.Uuid
+  resolvedAt     DateTime?    @map("resolved_at") @db.Timestamptz
+  resolutionNote String?      @map("resolution_note")
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+
+  // SetNull keeps reports when a user deletes their account.
+  reporter     User?     @relation("Reporter", fields: [reporterId], references: [id], onDelete: SetNull)
+  reportedUser User?     @relation("ReportedUser", fields: [reportedUserId], references: [id], onDelete: SetNull)
+  job          Job?      @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  chatRoom     ChatRoom? @relation(fields: [chatRoomId], references: [id], onDelete: SetNull)
+  message      Message?  @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  resolvedBy   Admin?    @relation(fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([reporterId])
+  @@index([reportedUserId])
+  @@index([jobId])
+  @@index([chatRoomId])
+  @@index([messageId])
+  @@index([resolvedById])
+  @@map("reports")
+}
+
+// -----------------------------------------------------------------------------
+// Notifications
+// -----------------------------------------------------------------------------
+
+model Notification {
+  id        String           @id @default(uuid(7)) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  type      NotificationType
+  title     String
+  body      String
+  data      Json? // deep-link payload, e.g. { jobId, roomId }
+  readAt    DateTime?        @map("read_at") @db.Timestamptz
+  pushedAt  DateTime?        @map("pushed_at") @db.Timestamptz
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+// FCM / APNs tokens
+model DeviceToken {
+  id         String         @id @default(uuid(7)) @db.Uuid
+  userId     String         @map("user_id") @db.Uuid
+  token      String         @unique
+  platform   DevicePlatform
+  lastSeenAt DateTime       @default(now()) @map("last_seen_at") @db.Timestamptz
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("device_tokens")
+}
+
+// -----------------------------------------------------------------------------
+// Admin (separate auth realm: email + password)
+// -----------------------------------------------------------------------------
+
+model Admin {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  email            String    @unique
+  passwordHash     String    @map("password_hash") // argon2id
+  name             String
+  role             AdminRole @default(ADMIN)
+  isActive         Boolean   @default(true) @map("is_active")
+  failedLoginCount Int       @default(0) @map("failed_login_count")
+  lockedUntil      DateTime? @map("locked_until") @db.Timestamptz
+  lastLoginAt      DateTime? @map("last_login_at") @db.Timestamptz
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  sessions             AdminSession[]
+  auditLogs            AdminAuditLog[]
+  reviewedApplications ProviderApplication[]
+  resolvedReports      Report[]
+
+  @@map("admins")
+}
+
+model AdminSession {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  adminId    String    @map("admin_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash")
+  familyId   String    @map("family_id") @db.Uuid
+  userAgent  String?   @map("user_agent")
+  ipAddress  String?   @map("ip_address")
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  lastUsedAt DateTime? @map("last_used_at") @db.Timestamptz
+
+  admin Admin @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([adminId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("admin_sessions")
+}
+
+// Append-only (enforced by trigger). Who did what, to what, when.
+model AdminAuditLog {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  adminId    String?  @map("admin_id") @db.Uuid // null only for system actions; admins are deactivated, never deleted
+  action     String // e.g. "provider_application.approve"
+  entityType String   @map("entity_type") // e.g. "ProviderApplication"
+  entityId   String?  @map("entity_id")
+  before     Json?
+  after      Json?
+  ipAddress  String?  @map("ip_address")
+  userAgent  String?  @map("user_agent")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  admin Admin? @relation(fields: [adminId], references: [id], onDelete: Restrict)
+
+  @@index([adminId, createdAt(sort: Desc)])
+  @@index([entityType, entityId])
+  @@index([createdAt(sort: Desc)])
+  @@map("admin_audit_logs")
+}
+
+// -----------------------------------------------------------------------------
+// Data breach response (Notifiable Data Breaches scheme support)
+// -----------------------------------------------------------------------------
+
+model SecurityIncident {
+  id                String                   @id @default(uuid(7)) @db.Uuid
+  type              String // e.g. "unauthorised_access", "data_exposure"
+  severity          SecurityIncidentSeverity
+  status            SecurityIncidentStatus   @default(DETECTED)
+  summary           String
+  details           Json?
+  affectedUserCount Int?                     @map("affected_user_count")
+  detectedAt        DateTime                 @default(now()) @map("detected_at") @db.Timestamptz
+  assessedAt        DateTime?                @map("assessed_at") @db.Timestamptz // NDB: assess within 30 days
+  notifiedAt        DateTime?                @map("notified_at") @db.Timestamptz
+  closedAt          DateTime?                @map("closed_at") @db.Timestamptz
+  createdAt         DateTime                 @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime                 @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@index([status, detectedAt])
+  @@map("security_incidents")
+}

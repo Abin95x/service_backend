@@ -1,0 +1,109 @@
+import { Injectable } from '@nestjs/common';
+import { PrismaService } from '../../../shared/infrastructure/prisma/prisma.service';
+import { AccountEraser, ErasureResult } from '../domain/account-eraser';
+
+/** Must run inside UnitOfWork. */
+@Injectable()
+export class PrismaAccountEraser extends AccountEraser {
+  constructor(private readonly prisma: PrismaService) {
+    super();
+  }
+
+  async erase(userId: string): Promise<ErasureResult> {
+    const db = this.prisma.db;
+    const now = new Date();
+    const objectKeys: string[] = [];
+    const affected: ErasureResult['affected'] = [];
+
+    const user = await db.user.findUnique({ where: { id: userId } });
+    if (!user || user.status === 'DELETED') return { objectKeys, affected };
+    if (user.photoKey) objectKeys.push(user.photoKey);
+
+    // 1. Jobs the user posted: cancel active ones, drop address and images.
+    const ownJobs = await db.job.findMany({
+      where: { ownerId: userId },
+      select: { id: true, title: true, status: true, assignedProviderId: true, images: { select: { storageKey: true } } },
+    });
+    const ownJobIds = ownJobs.map((j) => j.id);
+    for (const j of ownJobs) {
+      objectKeys.push(...j.images.map((i) => i.storageKey));
+      if (j.status === 'ASSIGNED' && j.assignedProviderId) {
+        affected.push({ userId: j.assignedProviderId, jobId: j.id, jobTitle: j.title, reason: 'JOB_CANCELLED' });
+      }
+    }
+    if (ownJobIds.length) {
+      await db.job.updateMany({
+        where: { id: { in: ownJobIds }, status: { in: ['OPEN', 'ASSIGNED'] } },
+        data: { status: 'CANCELLED', cancelledAt: now, cancelReason: 'Account deleted' },
+      });
+      await db.jobRequest.updateMany({
+        where: { jobId: { in: ownJobIds }, status: 'PENDING' },
+        data: { status: 'AUTO_REJECTED', decidedAt: now },
+      });
+      await db.jobImage.deleteMany({ where: { jobId: { in: ownJobIds } } });
+      await db.jobLocation.deleteMany({ where: { jobId: { in: ownJobIds } } });
+    }
+
+    // 2. Jobs assigned to the user as a provider go back to OPEN.
+    const assigned = await db.job.findMany({
+      where: { assignedProviderId: userId, status: 'ASSIGNED' },
+      select: { id: true, title: true, ownerId: true },
+    });
+    for (const j of assigned) affected.push({ userId: j.ownerId, jobId: j.id, jobTitle: j.title, reason: 'PROVIDER_LEFT' });
+    if (assigned.length) {
+      // Close the old room (kept for records) so a new provider's room can be opened on the reopened job.
+      await db.chatRoom.updateMany({ where: { jobId: { in: assigned.map((j) => j.id) } }, data: { status: 'CLOSED', closedAt: now, closedById: userId } });
+      await db.job.updateMany({
+        where: { id: { in: assigned.map((j) => j.id) } },
+        data: { status: 'OPEN', assignedProviderId: null, assignedAt: null },
+      });
+    }
+
+    // 3. The user's own requests.
+    await db.jobRequest.updateMany({
+      where: { providerId: userId, status: { in: ['PENDING', 'APPROVED'] } },
+      data: { status: 'WITHDRAWN', decidedAt: now },
+    });
+
+    // 4. Close any open chats.
+    await db.chatRoom.updateMany({
+      where: { status: 'OPEN', OR: [{ ownerId: userId }, { providerId: userId }] },
+      data: { status: 'CLOSED', closedAt: now, closedById: userId },
+    });
+
+    // 5. Provider data, including ID documents.
+    const docs = await db.applicationDocument.findMany({
+      where: { application: { userId }, purgedAt: null },
+      select: { storageKey: true },
+    });
+    objectKeys.push(...docs.map((d) => d.storageKey));
+    await db.providerProfile.deleteMany({ where: { userId } });
+    await db.providerApplication.deleteMany({ where: { userId } });
+
+    // 6. Account-scoped data.
+    await db.userSession.deleteMany({ where: { userId } });
+    await db.deviceToken.deleteMany({ where: { userId } });
+    await db.notification.deleteMany({ where: { userId } });
+    await db.userBlock.deleteMany({ where: { OR: [{ blockerId: userId }, { blockedId: userId }] } });
+
+    // 7. Anonymise the user row.
+    await db.user.update({
+      where: { id: userId },
+      data: {
+        status: 'DELETED',
+        deletedAt: now,
+        googleSub: null,
+        email: null,
+        name: 'Deleted user',
+        photoKey: null,
+        phone: null,
+        suburb: null,
+        state: null,
+        postcode: null,
+        suspendedReason: null,
+      },
+    });
+
+    return { objectKeys, affected };
+  }
+}

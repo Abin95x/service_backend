@@ -1,0 +1,49 @@
+import { Controller, Get, Injectable, Logger, Module } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+import { SkipThrottle } from '@nestjs/throttler';
+import { ApiTags } from '@nestjs/swagger';
+import { PrismaService } from '../../shared/infrastructure/prisma/prisma.service';
+import { Public } from '../../shared/presentation/http/auth.decorators';
+import { AuthModule } from '../auth/auth.module';
+import { SessionStore } from '../auth/application/auth.ports';
+import { ProviderApplicationUseCases } from '../providers/application/provider-application.use-cases';
+import { ProvidersModule } from '../providers/providers.module';
+
+/** Scheduled data retention tasks (APP 11.2: destroy personal data no longer needed). */
+@Injectable()
+export class RetentionTasks {
+  private readonly logger = new Logger(RetentionTasks.name);
+
+  constructor(
+    private readonly applications: ProviderApplicationUseCases,
+    private readonly sessions: SessionStore,
+  ) {}
+
+  @Cron('0 3 * * *', { name: 'retention', timeZone: 'Australia/Sydney' })
+  async run() {
+    const purged = await this.applications.purgeExpiredDocuments();
+    const sessions = await this.sessions.deleteExpired(new Date(Date.now() - 7 * 86_400_000));
+    this.logger.log(`Retention: purged ${purged} ID document(s), removed ${sessions} expired session(s)`);
+  }
+}
+
+@ApiTags('Health')
+@Controller('health')
+export class HealthController {
+  constructor(private readonly prisma: PrismaService) {}
+
+  @Public()
+  @SkipThrottle()
+  @Get()
+  async health() {
+    await this.prisma.client.$queryRaw`SELECT 1`;
+    return { status: 'ok', time: new Date().toISOString() };
+  }
+}
+
+@Module({
+  imports: [AuthModule, ProvidersModule],
+  controllers: [HealthController],
+  providers: [RetentionTasks],
+})
+export class MaintenanceModule {}

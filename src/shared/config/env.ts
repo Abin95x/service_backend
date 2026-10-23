@@ -1,0 +1,83 @@
+import { z } from 'zod';
+
+const optionalString = z
+  .string()
+  .trim()
+  .transform((v) => (v === '' ? undefined : v))
+  .optional();
+
+const csv = z
+  .string()
+  .default('')
+  .transform((v) =>
+    v
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+
+export const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().positive().default(3000),
+  CORS_ALLOWED_ORIGINS: csv,
+
+  // Database
+  DATABASE_URL: z.string().min(1),
+  DIRECT_URL: z.string().min(1),
+  SHADOW_DATABASE_URL: optionalString,
+  DATABASE_SSL: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  // Supabase root CA (Dashboard > Database > SSL), base64-encoded PEM. Enables certificate verification.
+  DATABASE_SSL_CA_BASE64: optionalString,
+
+  // Storage (S3-compatible)
+  STORAGE_BUCKET_NAME: z.string().min(1),
+  STORAGE_PRIVATE_BUCKET_NAME: optionalString,
+  STORAGE_REGION: z.string().min(1),
+  STORAGE_ENDPOINT: optionalString,
+  STORAGE_ACCESS_KEY_ID: z.string().min(1),
+  STORAGE_SECRET_ACCESS_KEY: z.string().min(1),
+  STORAGE_PUBLIC_BASE_URL: z.url(),
+  STORAGE_FORCE_PATH_STYLE: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+
+  // Auth
+  JWT_ACCESS_SECRET: z.string().min(32),
+  JWT_REFRESH_SECRET: z.string().min(32),
+  JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().positive().default(900),
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(30),
+  ADMIN_REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(1),
+  // Comma-separated: iOS, Android and web client IDs may all issue ID tokens.
+  GOOGLE_CLIENT_ID: csv.pipe(z.array(z.string()).min(1)),
+
+  // External services
+  GOOGLE_MAPS_API_KEY: z.string().min(1),
+  ABN_LOOKUP_GUID: z.string().min(1),
+
+  // Retention
+  ID_DOCUMENT_RETENTION_DAYS_REJECTED: z.coerce.number().int().nonnegative().default(30),
+
+  // Optional integrations
+  FIREBASE_SERVICE_ACCOUNT_JSON_BASE64: optionalString,
+  EXPO_ACCESS_TOKEN: optionalString,
+  EMAIL_USER: optionalString,
+  EMAIL_APP_PASSWORD: optionalString,
+  SECURITY_ALERT_EMAILS: csv,
+  SECURITY_ALERT_WEBHOOK_URL: optionalString,
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
+  const result = envSchema.safeParse(source);
+  if (!result.success) {
+    const lines = result.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`);
+    // Fail fast: the app must not start with missing or invalid config.
+    throw new Error(`Invalid environment configuration:\n${lines.join('\n')}`);
+  }
+  return result.data;
+}
