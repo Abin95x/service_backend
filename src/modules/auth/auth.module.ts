@@ -8,7 +8,8 @@ import { AccessTokenService, GoogleIdTokenVerifier, PasswordHasher, SessionStore
 import { PrincipalResolver } from './application/principal-resolver';
 import { SessionTokens } from './application/session-tokens.service';
 import { UserAuthUseCases } from './application/user-auth.use-cases';
-import { Argon2PasswordHasher, GoogleAuthLibraryVerifier, JwtAccessTokenService } from './infrastructure/auth.adapters';
+import { APP_CONFIG, AppConfig } from '../../shared/config/app-config';
+import { Argon2PasswordHasher, DevFakeGoogleVerifier, GoogleAuthLibraryVerifier, JwtAccessTokenService } from './infrastructure/auth.adapters';
 import { PrismaSessionStore } from './infrastructure/prisma-session.store';
 import { AdminAuthController, AuthController } from './presentation/auth.controller';
 import { AuthGuard } from './presentation/auth.guard';
@@ -21,7 +22,13 @@ import { AuthGuard } from './presentation/auth.guard';
     PrincipalResolver,
     UserAuthUseCases,
     AdminAuthUseCases,
-    { provide: GoogleIdTokenVerifier, useClass: GoogleAuthLibraryVerifier },
+    GoogleAuthLibraryVerifier,
+    {
+      provide: GoogleIdTokenVerifier,
+      inject: [APP_CONFIG, GoogleAuthLibraryVerifier],
+      useFactory: (config: AppConfig, real: GoogleAuthLibraryVerifier) =>
+        config.DEV_FAKE_GOOGLE_LOGIN ? new DevFakeGoogleVerifier(real) : real,
+    },
     { provide: AccessTokenService, useClass: JwtAccessTokenService },
     { provide: SessionStore, useClass: PrismaSessionStore },
     { provide: PasswordHasher, useClass: Argon2PasswordHasher },

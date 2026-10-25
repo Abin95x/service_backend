@@ -53,6 +53,11 @@ export const envSchema = z.object({
   ADMIN_REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(1),
   // Comma-separated: iOS, Android and web client IDs may all issue ID tokens.
   GOOGLE_CLIENT_ID: csv.pipe(z.array(z.string()).min(1)),
+  // DEV ONLY: accept fake Google ID tokens of the form "dev-google-token:<email>". Refused in production.
+  DEV_FAKE_GOOGLE_LOGIN: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
 
   // External services
   GOOGLE_MAPS_API_KEY: z.string().min(1),
@@ -78,6 +83,9 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     const lines = result.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`);
     // Fail fast: the app must not start with missing or invalid config.
     throw new Error(`Invalid environment configuration:\n${lines.join('\n')}`);
+  }
+  if (result.data.DEV_FAKE_GOOGLE_LOGIN && result.data.NODE_ENV === 'production') {
+    throw new Error('Invalid environment configuration:\n  - DEV_FAKE_GOOGLE_LOGIN must not be enabled in production');
   }
   return result.data;
 }

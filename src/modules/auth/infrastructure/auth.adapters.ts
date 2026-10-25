@@ -29,6 +29,28 @@ export class GoogleAuthLibraryVerifier extends GoogleIdTokenVerifier {
   }
 }
 
+/**
+ * DEV ONLY (DEV_FAKE_GOOGLE_LOGIN=true): accepts "dev-google-token:<email>" as a Google ID token so the
+ * app can sign in without the native Google Sign-In module. Real tokens still go to Google.
+ */
+const DEV_TOKEN_PREFIX = 'dev-google-token:';
+
+@Injectable()
+export class DevFakeGoogleVerifier extends GoogleIdTokenVerifier {
+  constructor(private readonly real: GoogleAuthLibraryVerifier) {
+    super();
+  }
+
+  async verify(idToken: string): Promise<GoogleIdentity> {
+    if (!idToken.startsWith(DEV_TOKEN_PREFIX)) return this.real.verify(idToken);
+    const email = idToken.slice(DEV_TOKEN_PREFIX.length).trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+$/.test(email)) {
+      throw Errors.unauthenticated('INVALID_GOOGLE_TOKEN', 'Google sign-in failed. Please try again.');
+    }
+    return { sub: `dev-${email}`, email, emailVerified: true, name: email.split('@')[0] };
+  }
+}
+
 @Injectable()
 export class JwtAccessTokenService extends AccessTokenService {
   readonly ttlSeconds: number;
