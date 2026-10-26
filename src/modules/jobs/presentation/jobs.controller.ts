@@ -79,9 +79,10 @@ export class JobsController {
     private readonly presenter: JobPresenter,
   ) {}
 
-  // ----- Browse and view (any signed-in user) -----
+  // ----- Browse (verified providers) and view -----
 
   @Get('jobs')
+  @ProviderOnly()
   async browse(@CurrentUser() me: UserPrincipal, @Query() q: BrowseJobsDto) {
     const rows = await this.jobs.browse(me.userId, q);
     const page = toPage(rows, q.limit);
@@ -90,7 +91,7 @@ export class JobsController {
 
   @Get('jobs/:id')
   async get(@CurrentUser() me: UserPrincipal, @Param('id', ParseUUIDPipe) id: string) {
-    return this.presenter.detail(await this.jobs.view(id, me.userId));
+    return this.presenter.detail(await this.jobs.view(id, me.userId, me.isProvider));
   }
 
   // ----- Posting (user) -----

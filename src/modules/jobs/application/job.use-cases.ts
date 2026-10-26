@@ -82,11 +82,14 @@ export class JobUseCases {
   }
 
   /** Job as seen by `viewerId`: exact address only when allowed. Blocked users see 404. */
-  async view(jobId: string, viewerId: string) {
+  /** Owners see their own jobs; other jobs are visible to verified providers, or to anyone who already requested them. */
+  async view(jobId: string, viewerId: string, viewerIsProvider: boolean) {
     const job = await this.get(jobId);
-    if (job.ownerId !== viewerId && (await this.blocks.isBlockedEitherWay(job.ownerId, viewerId))) throw Errors.notFound('Job');
+    const isOwner = job.ownerId === viewerId;
+    if (!isOwner && (await this.blocks.isBlockedEitherWay(job.ownerId, viewerId))) throw Errors.notFound('Job');
+    const myRequest = isOwner ? null : await this.requests.findByJobAndProvider(jobId, viewerId);
+    if (!isOwner && !viewerIsProvider && !myRequest) throw Errors.notFound('Job');
     const canSeeLocation = JobRules.canSeeExactLocation(job, viewerId);
-    const myRequest = job.ownerId === viewerId ? null : await this.requests.findByJobAndProvider(jobId, viewerId);
     return { ...job, location: canSeeLocation ? job.location : null, myRequest };
   }
 
