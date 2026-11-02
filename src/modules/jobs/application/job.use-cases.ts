@@ -25,7 +25,7 @@ export interface JobInput {
 export interface BrowseInput {
   status: JobStatus;
   categoryId?: string;
-  state?: AustralianState;
+  state?: string;
   suburb?: string;
   postcode?: string;
   q?: string;

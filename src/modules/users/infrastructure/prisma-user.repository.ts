@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import type { User as UserRow } from '../../../generated/prisma/client';
 import type { ProviderStatus } from '../../../shared/domain/enums';
+import { CacheKeys } from '../../../shared/infrastructure/cache/cache-keys';
+import { CacheService } from '../../../shared/infrastructure/cache/cache.service';
 import { PrismaService } from '../../../shared/infrastructure/prisma/prisma.service';
 import { NewUser, ProfileUpdate, User, UserRepository } from '../domain/user';
 
@@ -26,7 +28,10 @@ export const toUser = ({ providerProfile, ...u }: Row): User => ({
 
 @Injectable()
 export class PrismaUserRepository extends UserRepository {
-  constructor(private readonly prisma: PrismaService) {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cache: CacheService,
+  ) {
     super();
   }
 
@@ -50,13 +55,15 @@ export class PrismaUserRepository extends UserRepository {
 
   async setStatus(id: string, status: 'ACTIVE' | 'SUSPENDED', reason: string | null) {
     const suspended = status === 'SUSPENDED';
-    return toUser(
+    const user = toUser(
       await this.prisma.db.user.update({
         where: { id },
         data: { status, suspendedAt: suspended ? new Date() : null, suspendedReason: suspended ? reason : null },
         include,
       }),
     );
+    await this.prisma.afterCommit(() => this.cache.del(CacheKeys.userAccess(id)));
+    return user;
   }
 
   async touchLastSeen(id: string) {

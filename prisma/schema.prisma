@@ -12,7 +12,7 @@
 // Raw SQL added in the first migration (Prisma can't express these):
 // - Partial unique: one PENDING provider application per user.
 // - Partial unique: one APPROVED job request per job.
-// - CHECK constraints: postcode is 4 digits, cents >= 0, lat/lng ranges.
+// - CHECK constraints: cents >= 0, lat/lng ranges, phone digits.
 // - RLS enabled on every table with no policies, so the Supabase Data API
 //   (anon key) can't read anything. The backend connects as the table owner.
 // - Append-only trigger on admin_audit_logs (no UPDATE/DELETE).
@@ -159,17 +159,17 @@ enum SecurityIncidentStatus {
 // -----------------------------------------------------------------------------
 
 model User {
-  id        String           @id @default(uuid(7)) @db.Uuid
-  googleSub String?          @unique @map("google_sub") // null after deletion
-  email     String?          @unique // null after deletion
+  id        String     @id @default(uuid(7)) @db.Uuid
+  googleSub String?    @unique @map("google_sub") // null after deletion
+  email     String?    @unique // null after deletion
   name      String
-  photoKey  String?          @map("photo_key") // storage object key
+  photoKey  String?    @map("photo_key") // storage object key
   phone     String? // E.164
   suburb    String?
-  state     AustralianState?
-  postcode  String?          @db.Char(4)
-  timezone  String           @default("Australia/Sydney") // IANA zone for display
-  status    UserStatus       @default(ACTIVE)
+  state     String?    @db.VarChar(80)
+  postcode  String?    @db.VarChar(12)
+  timezone  String     @default("Australia/Sydney") // IANA zone for display
+  status    UserStatus @default(ACTIVE)
 
   suspendedAt     DateTime? @map("suspended_at") @db.Timestamptz
   suspendedReason String?   @map("suspended_reason")
@@ -294,11 +294,11 @@ model ProviderApplication {
   status ProviderApplicationStatus @default(PENDING)
 
   // Personal details as submitted
-  legalName String          @map("legal_name")
+  legalName String  @map("legal_name")
   phone     String // E.164
   suburb    String
-  state     AustralianState
-  postcode  String          @db.Char(4)
+  state     String  @db.VarChar(80)
+  postcode  String  @db.VarChar(12)
   bio       String?
 
   // ABN (11 digits, checksum validated) and ABN Lookup snapshot
@@ -445,10 +445,10 @@ model Job {
 
   // Public, approximate location
   suburb    String
-  state     AustralianState
-  postcode  String          @db.Char(4)
-  approxLat Float           @map("approx_lat") // rounded/offset centre for map circle
-  approxLng Float           @map("approx_lng")
+  state     String @db.VarChar(80)
+  postcode  String @db.VarChar(12)
+  approxLat Float  @map("approx_lat") // rounded/offset centre for map circle
+  approxLng Float  @map("approx_lng")
 
   assignedProviderId String?   @map("assigned_provider_id") @db.Uuid
   assignedAt         DateTime? @map("assigned_at") @db.Timestamptz
@@ -478,16 +478,16 @@ model Job {
 
 // Exact address — private.
 model JobLocation {
-  jobId       String          @id @map("job_id") @db.Uuid
-  streetLine1 String          @map("street_line1")
-  streetLine2 String?         @map("street_line2")
+  jobId       String  @id @map("job_id") @db.Uuid
+  streetLine1 String  @map("street_line1")
+  streetLine2 String? @map("street_line2")
   suburb      String
-  state       AustralianState
-  postcode    String          @db.Char(4)
+  state       String  @db.VarChar(80)
+  postcode    String  @db.VarChar(12)
   lat         Float
   lng         Float
-  placeId     String?         @map("place_id") // Google Places ID
-  accessNotes String?         @map("access_notes") // e.g. gate code; shown after assignment
+  placeId     String? @map("place_id") // Google Places ID
+  accessNotes String? @map("access_notes") // e.g. gate code; shown after assignment
 
   job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
 

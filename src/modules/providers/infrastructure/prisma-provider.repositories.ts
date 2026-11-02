@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client';
+import { CacheKeys } from '../../../shared/infrastructure/cache/cache-keys';
+import { CacheService } from '../../../shared/infrastructure/cache/cache.service';
 import { PrismaService } from '../../../shared/infrastructure/prisma/prisma.service';
 import {
   NewApplication,
@@ -192,7 +194,10 @@ const toProfile = (p: ProfileRow): ProviderProfile => ({
 
 @Injectable()
 export class PrismaProviderProfileRepository extends ProviderProfileRepository {
-  constructor(private readonly prisma: PrismaService) {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cache: CacheService,
+  ) {
     super();
   }
 
@@ -217,6 +222,7 @@ export class PrismaProviderProfileRepository extends ProviderProfileRepository {
     await this.prisma.db.providerCategory.createMany({
       data: app.categories.map((c) => ({ providerId: app.userId, categoryId: c.id })),
     });
+    await this.prisma.afterCommit(() => this.cache.del(CacheKeys.userAccess(app.userId)));
     return (await this.findByUserId(app.userId))!;
   }
 
@@ -237,6 +243,7 @@ export class PrismaProviderProfileRepository extends ProviderProfileRepository {
       data: { status, suspendedAt: status === 'SUSPENDED' ? new Date() : null, suspendedReason: status === 'SUSPENDED' ? reason : null },
       include: profileInclude,
     });
+    await this.prisma.afterCommit(() => this.cache.del(CacheKeys.userAccess(userId)));
     return toProfile(p);
   }
 }

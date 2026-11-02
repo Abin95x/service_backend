@@ -1,11 +1,16 @@
 import { Injectable } from '@nestjs/common';
+import { CacheKeys } from '../../../shared/infrastructure/cache/cache-keys';
+import { CacheService } from '../../../shared/infrastructure/cache/cache.service';
 import { PrismaService } from '../../../shared/infrastructure/prisma/prisma.service';
 import { AccountEraser, ErasureResult } from '../domain/account-eraser';
 
 /** Must run inside UnitOfWork. */
 @Injectable()
 export class PrismaAccountEraser extends AccountEraser {
-  constructor(private readonly prisma: PrismaService) {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cache: CacheService,
+  ) {
     super();
   }
 
@@ -103,6 +108,7 @@ export class PrismaAccountEraser extends AccountEraser {
         suspendedReason: null,
       },
     });
+    await this.prisma.afterCommit(() => this.cache.del(CacheKeys.userAccess(userId), CacheKeys.unreadNotifications(userId)));
 
     return { objectKeys, affected };
   }

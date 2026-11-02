@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { Errors } from '../../shared/domain/errors';
 import { UserOnly } from '../../shared/presentation/http/auth.decorators';
 import { PlacesService } from './application/places.port';
+import { CachedPlacesService } from './infrastructure/cached-places.service';
 import { GooglePlacesService } from './infrastructure/google-places.service';
 
 const sessionToken = z.string().min(8).max(64);
@@ -34,13 +35,13 @@ export class PlacesController {
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   async details(@Param() p: PlaceIdDto, @Query() q: DetailsQueryDto) {
     const address = await this.places.details(p.placeId, q.sessionToken);
-    if (!address) throw Errors.unprocessable('ADDRESS_INCOMPLETE', 'Choose a full street address in Australia');
+    if (!address) throw Errors.unprocessable('ADDRESS_INCOMPLETE', 'Choose a more specific address');
     return address;
   }
 }
 
 @Module({
   controllers: [PlacesController],
-  providers: [{ provide: PlacesService, useClass: GooglePlacesService }],
+  providers: [GooglePlacesService, { provide: PlacesService, useClass: CachedPlacesService }],
 })
 export class PlacesModule {}

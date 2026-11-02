@@ -12,15 +12,15 @@ export interface PlaceAddress {
   streetLine1: string;
   streetLine2: string | null;
   suburb: string;
-  state: AustralianState;
+  state: string;
   postcode: string;
   lat: number;
   lng: number;
 }
 
-/** Port: address search restricted to Australia. */
+/** Port: address search (any country). */
 export abstract class PlacesService {
   abstract autocomplete(input: string, sessionToken: string): Promise<PlaceSuggestion[]>;
-  /** Returns null when the place is not a complete Australian street address. */
+  /** Returns null when the place is not a usable street address. */
   abstract details(placeId: string, sessionToken: string): Promise<PlaceAddress | null>;
 }

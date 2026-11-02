@@ -17,7 +17,7 @@ import {
   type UserPrincipal,
 } from '../../../shared/presentation/http/auth.decorators';
 import { offsetQuerySchema } from '../../../shared/presentation/http/pagination';
-import { abn, auPhone, auState, jsonString, postcode, suburb } from '../../../shared/presentation/http/schemas';
+import { abn, auState, jsonString, phone, postcode, region, suburb } from '../../../shared/presentation/http/schemas';
 import { MAX_DOCUMENT_BYTES } from '../../storage/application/upload-processor';
 import { UPLOAD_THROTTLE } from '../../users/presentation/me.controller';
 import { ProviderApplicationUseCases } from '../application/provider-application.use-cases';
@@ -28,9 +28,9 @@ const isoDate = z.iso.date().transform((d) => new Date(`${d}T00:00:00Z`));
 
 export const applicationPayloadSchema = z.object({
   legalName: z.string().trim().min(2).max(120),
-  phone: auPhone,
+  phone,
   suburb,
-  state: auState,
+  state: region,
   postcode,
   bio: z.string().trim().max(2000).nullish(),
   abn,

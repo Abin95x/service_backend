@@ -8,7 +8,7 @@ export interface User {
   photoKey: string | null;
   phone: string | null;
   suburb: string | null;
-  state: AustralianState | null;
+  state: string | null;
   postcode: string | null;
   timezone: string;
   status: UserStatus;
@@ -27,7 +27,7 @@ export interface ProfileUpdate {
   name?: string;
   phone?: string | null;
   suburb?: string | null;
-  state?: AustralianState | null;
+  state?: string | null;
   postcode?: string | null;
   timezone?: string;
   photoKey?: string | null;

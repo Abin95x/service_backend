@@ -20,7 +20,7 @@ import { z } from 'zod';
 import { Errors } from '../../../shared/domain/errors';
 import { CurrentUser, ProviderOnly, UserOnly, type UserPrincipal } from '../../../shared/presentation/http/auth.decorators';
 import { cursorQuerySchema, toPage } from '../../../shared/presentation/http/pagination';
-import { audCents, auState, latitude, longitude, postcode, suburb } from '../../../shared/presentation/http/schemas';
+import { audCents, latitude, longitude, postcode, region, suburb } from '../../../shared/presentation/http/schemas';
 import { MAX_IMAGE_BYTES } from '../../storage/application/upload-processor';
 import { UPLOAD_THROTTLE } from '../../users/presentation/me.controller';
 import { JobRequestUseCases } from '../application/job-request.use-cases';
@@ -33,9 +33,10 @@ const JOB_STATUSES = ['OPEN', 'ASSIGNED', 'COMPLETED', 'CANCELLED'] as const;
 const locationSchema = z.object({
   streetLine1: z.string().trim().min(3).max(200),
   streetLine2: z.string().trim().max(200).nullish().transform((v) => v ?? null),
-  suburb,
-  state: auState,
-  postcode,
+  // Any country: Google doesn't always return a suburb or postcode.
+  suburb: z.string().trim().max(80),
+  state: region,
+  postcode: postcode.or(z.literal('')),
   lat: latitude,
   lng: longitude,
   placeId: z.string().trim().max(300).nullish().transform((v) => v ?? null),
@@ -58,7 +59,7 @@ class BrowseJobsDto extends createZodDto(
   cursorQuerySchema.extend({
     status: z.enum(JOB_STATUSES).default('OPEN'),
     categoryId: z.uuid().optional(),
-    state: auState.optional(),
+    state: region.optional(),
     suburb: z.string().trim().max(80).optional(),
     postcode: postcode.optional(),
     q: z.string().trim().min(2).max(100).optional(),

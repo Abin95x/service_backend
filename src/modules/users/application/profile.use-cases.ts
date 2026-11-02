@@ -1,8 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { UnitOfWork } from '../../../shared/application/unit-of-work';
-import { AustralianState } from '../../../shared/domain/enums';
 import { Errors } from '../../../shared/domain/errors';
-import { toAustralianE164 } from '../../../shared/domain/value-objects';
+import { normalisePhone } from '../../../shared/domain/value-objects';
 import { SessionTokens } from '../../auth/application/session-tokens.service';
 import { NotificationService } from '../../notifications/application/notification.service';
 import { ObjectStorage } from '../../storage/application/object-storage.port';
@@ -15,7 +14,7 @@ export interface UpdateProfileInput {
   name?: string;
   phone?: string | null;
   suburb?: string | null;
-  state?: AustralianState | null;
+  state?: string | null;
   postcode?: string | null;
   timezone?: string;
 }
@@ -43,8 +42,8 @@ export class ProfileUseCases {
   async update(userId: string, input: UpdateProfileInput) {
     const data = { ...input };
     if (input.phone) {
-      const e164 = toAustralianE164(input.phone);
-      if (!e164) throw Errors.validation('INVALID_PHONE', 'Enter a valid Australian phone number');
+      const e164 = normalisePhone(input.phone);
+      if (!e164) throw Errors.validation('INVALID_PHONE', 'Enter a valid phone number');
       data.phone = e164;
     }
     return this.users.update(userId, data);

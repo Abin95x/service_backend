@@ -1,6 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { APP_CONFIG, AppConfig } from '../../../shared/config/app-config';
-import { AU_STATES, type AustralianState } from '../../../shared/domain/enums';
 import { Errors } from '../../../shared/domain/errors';
 import { PlaceAddress, PlacesService, PlaceSuggestion } from '../application/places.port';
 
@@ -25,7 +24,7 @@ export class GooglePlacesService extends PlacesService {
     const body = await this.call('https://places.googleapis.com/v1/places:autocomplete', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ input, sessionToken, includedRegionCodes: ['au'], languageCode: 'en-AU' }),
+      body: JSON.stringify({ input, sessionToken, languageCode: 'en' }),
     });
     const suggestions = (body.suggestions ?? []) as Array<{
       placePrediction?: { placeId: string; structuredFormat?: { mainText?: { text: string }; secondaryText?: { text: string } }; text?: { text: string } };
@@ -43,7 +42,7 @@ export class GooglePlacesService extends PlacesService {
   async details(placeId: string, sessionToken: string): Promise<PlaceAddress | null> {
     const url = new URL(`https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}`);
     url.searchParams.set('sessionToken', sessionToken);
-    url.searchParams.set('languageCode', 'en-AU');
+    url.searchParams.set('languageCode', 'en');
     const body = await this.call(url.toString(), {
       headers: { 'X-Goog-FieldMask': 'id,formattedAddress,addressComponents,location' },
     });
@@ -52,21 +51,20 @@ export class GooglePlacesService extends PlacesService {
       const c = parts.find((p) => p.types.includes(type));
       return c ? (short ? c.shortText : c.longText) : undefined;
     };
-    if (get('country', true) !== 'AU') return null;
-    const state = get('administrative_area_level_1', true) as AustralianState | undefined;
-    const suburb = get('locality') ?? get('sublocality') ?? get('postal_town');
-    const postcode = get('postal_code');
-    const route = get('route');
+    // Any country. Only coordinates are required; the rest falls back to what Google has.
     const location = body.location as { latitude: number; longitude: number } | undefined;
-    if (!state || !AU_STATES.includes(state) || !suburb || !postcode || !/^\d{4}$/.test(postcode) || !route || !location) {
-      return null;
-    }
+    if (!location) return null;
+    const route = get('route');
+    const suburb =
+      get('locality') ?? get('sublocality') ?? get('sublocality_level_1') ?? get('postal_town') ?? get('administrative_area_level_2') ?? '';
+    const state = get('administrative_area_level_1', true) ?? get('country') ?? '';
+    const postcode = get('postal_code') ?? '';
     const number = get('street_number');
     const unit = get('subpremise');
     return {
       placeId: (body.id as string) ?? placeId,
       formattedAddress: (body.formattedAddress as string) ?? '',
-      streetLine1: [unit ? `${unit}/` : '', number ? `${number} ` : '', route].join('').trim(),
+      streetLine1: [unit ? `${unit}/` : '', number ? `${number} ` : '', route ?? ''].join('').trim() || ((body.formattedAddress as string) ?? '').split(',')[0],
       streetLine2: null,
       suburb,
       state,

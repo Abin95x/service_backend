@@ -10,8 +10,8 @@ export interface Category {
   licenceRequiredStates: AustralianState[];
 }
 
-export const requiresLicenceIn = (c: Pick<Category, 'licenceRequiredStates'>, state: AustralianState) =>
-  c.licenceRequiredStates.includes(state);
+export const requiresLicenceIn = (c: Pick<Category, 'licenceRequiredStates'>, state: string) =>
+  (c.licenceRequiredStates as string[]).includes(state);
 
 export type CategoryInput = Omit<Category, 'id'>;
 

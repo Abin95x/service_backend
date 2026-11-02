@@ -26,7 +26,7 @@ export interface NewApplication {
   legalName: string;
   phone: string;
   suburb: string;
-  state: AustralianState;
+  state: string;
   postcode: string;
   bio?: string | null;
   abn: string;
@@ -55,7 +55,7 @@ export interface ProviderApplication {
   legalName: string;
   phone: string;
   suburb: string;
-  state: AustralianState;
+  state: string;
   postcode: string;
   bio: string | null;
   abn: string;

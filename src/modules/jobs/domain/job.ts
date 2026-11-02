@@ -5,7 +5,7 @@ export interface JobLocation {
   streetLine1: string;
   streetLine2: string | null;
   suburb: string;
-  state: AustralianState;
+  state: string;
   postcode: string;
   lat: number;
   lng: number;
@@ -29,7 +29,7 @@ export interface Job {
   budgetCents: number | null;
   budgetIncludesGst: boolean;
   suburb: string;
-  state: AustralianState;
+  state: string;
   postcode: string;
   approxLat: number;
   approxLng: number;
@@ -105,7 +105,7 @@ export interface NewJob {
   budgetCents: number | null;
   budgetIncludesGst: boolean;
   suburb: string;
-  state: AustralianState;
+  state: string;
   postcode: string;
   approxLat: number;
   approxLng: number;
@@ -118,7 +118,7 @@ export interface BrowseFilter {
   viewerId: string;
   status: JobStatus;
   categoryId?: string;
-  state?: AustralianState;
+  state?: string;
   suburb?: string;
   postcode?: string;
   q?: string;

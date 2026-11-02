@@ -16,7 +16,7 @@ import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 import { Errors } from '../../../shared/domain/errors';
 import { CurrentUser, UserOnly, type UserPrincipal } from '../../../shared/presentation/http/auth.decorators';
-import { auState, ianaAuTimezone, postcode, suburb } from '../../../shared/presentation/http/schemas';
+import { ianaTimezone, postcode, region, suburb } from '../../../shared/presentation/http/schemas';
 import { MAX_IMAGE_BYTES } from '../../storage/application/upload-processor';
 import { LegalService } from '../../legal/application/legal.use-cases';
 import { ProfileUseCases } from '../application/profile.use-cases';
@@ -28,9 +28,9 @@ class UpdateProfileDto extends createZodDto(
       name: z.string().trim().min(1).max(80),
       phone: z.string().trim().min(8).max(20).nullable(),
       suburb: suburb.nullable(),
-      state: auState.nullable(),
+      state: region.nullable(),
       postcode: postcode.nullable(),
-      timezone: ianaAuTimezone,
+      timezone: ianaTimezone,
     })
     .partial(),
 ) {}

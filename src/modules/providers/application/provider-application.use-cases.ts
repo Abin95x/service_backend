@@ -16,9 +16,9 @@ import { AbnLookup } from './abn-lookup.port';
 
 export interface SubmitApplicationInput {
   legalName: string;
-  phone: string; // E.164 (validated by DTO)
+  phone: string; // normalised by the DTO (E.164 when recognised)
   suburb: string;
-  state: AustralianState;
+  state: string;
   postcode: string;
   bio?: string | null;
   abn: string; // checksum-valid (validated by DTO)

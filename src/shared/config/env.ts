@@ -66,6 +66,9 @@ export const envSchema = z.object({
   // Retention
   ID_DOCUMENT_RETENTION_DAYS_REJECTED: z.coerce.number().int().nonnegative().default(30),
 
+  // Cache and rate limits. Unset = caching off and in-memory rate limits (fine for one dev server).
+  REDIS_URL: optionalString,
+
   // Optional integrations
   FIREBASE_SERVICE_ACCOUNT_JSON_BASE64: optionalString,
   EXPO_ACCESS_TOKEN: optionalString,

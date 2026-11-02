@@ -20,6 +20,9 @@ import { SecurityModule } from './modules/security/security.module';
 import { StorageModule } from './modules/storage/storage.module';
 import { UsersCoreModule, UsersModule } from './modules/users/users.module';
 import { AppConfigModule } from './shared/config/app-config';
+import { CacheModule } from './shared/infrastructure/cache/cache.module';
+import { CacheService } from './shared/infrastructure/cache/cache.service';
+import { RedisThrottlerStorage } from './shared/infrastructure/cache/redis-throttler.storage';
 import { PrismaModule } from './shared/infrastructure/prisma/prisma.module';
 import { GlobalExceptionFilter } from './shared/presentation/http/http-exception.filter';
 
@@ -28,9 +31,17 @@ import { GlobalExceptionFilter } from './shared/presentation/http/http-exception
     // Infrastructure (global)
     AppConfigModule,
     PrismaModule,
+    CacheModule,
     ScheduleModule.forRoot(),
-    // Default limit; auth, uploads and chat set tighter limits per route.
-    ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 120 }]),
+    // Default limit; auth, uploads and chat set tighter limits per route. Counters live in Redis when configured.
+    ThrottlerModule.forRootAsync({
+      imports: [CacheModule],
+      inject: [CacheService],
+      useFactory: (cache: CacheService) => ({
+        throttlers: [{ name: 'default', ttl: 60_000, limit: 120 }],
+        storage: new RedisThrottlerStorage(cache),
+      }),
+    }),
     StorageModule,
     RealtimeModule,
     AuditModule,

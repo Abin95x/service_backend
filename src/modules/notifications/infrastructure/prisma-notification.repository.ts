@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import { CacheKeys, CacheTtl } from '../../../shared/infrastructure/cache/cache-keys';
+import { CacheService } from '../../../shared/infrastructure/cache/cache.service';
 import { PrismaService } from '../../../shared/infrastructure/prisma/prisma.service';
 import type { DevicePlatform } from '../../../shared/domain/enums';
 import { DeviceTokenRepository, NotificationRecord, NotificationRepository } from '../domain/notification.repository';
@@ -16,14 +18,22 @@ const toRecord = (n: {
 
 @Injectable()
 export class PrismaNotificationRepository extends NotificationRepository {
-  constructor(private readonly prisma: PrismaService) {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cache: CacheService,
+  ) {
     super();
+  }
+
+  private clearUnread(userId: string) {
+    return this.prisma.afterCommit(() => this.cache.del(CacheKeys.unreadNotifications(userId)));
   }
 
   async create(input: Omit<NotificationRecord, 'id' | 'readAt' | 'createdAt'>) {
     const n = await this.prisma.db.notification.create({
       data: { userId: input.userId, type: input.type, title: input.title, body: input.body, data: input.data ?? undefined },
     });
+    await this.clearUnread(input.userId);
     return toRecord(n);
   }
 
@@ -41,7 +51,9 @@ export class PrismaNotificationRepository extends NotificationRepository {
   }
 
   unreadCount(userId: string) {
-    return this.prisma.db.notification.count({ where: { userId, readAt: null } });
+    return this.cache.wrap(CacheKeys.unreadNotifications(userId), CacheTtl.unreadNotifications, () =>
+      this.prisma.db.notification.count({ where: { userId, readAt: null } }),
+    );
   }
 
   async markRead(userId: string, id: string) {
@@ -49,11 +61,13 @@ export class PrismaNotificationRepository extends NotificationRepository {
       where: { id, userId, readAt: null },
       data: { readAt: new Date() },
     });
+    if (res.count > 0) await this.clearUnread(userId);
     return res.count > 0;
   }
 
   async markAllRead(userId: string) {
     await this.prisma.db.notification.updateMany({ where: { userId, readAt: null }, data: { readAt: new Date() } });
+    await this.clearUnread(userId);
   }
 }
 

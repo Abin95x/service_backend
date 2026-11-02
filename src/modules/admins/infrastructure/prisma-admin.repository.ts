@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import { CacheKeys } from '../../../shared/infrastructure/cache/cache-keys';
+import { CacheService } from '../../../shared/infrastructure/cache/cache.service';
 import { PrismaService } from '../../../shared/infrastructure/prisma/prisma.service';
 import { Admin, AdminRepository, MAX_FAILED_LOGINS } from '../domain/admin';
 
@@ -16,7 +18,10 @@ const select = {
 
 @Injectable()
 export class PrismaAdminRepository extends AdminRepository {
-  constructor(private readonly prisma: PrismaService) {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cache: CacheService,
+  ) {
     super();
   }
 
@@ -39,8 +44,10 @@ export class PrismaAdminRepository extends AdminRepository {
     return this.prisma.db.admin.create({ data: { ...input, email: input.email.toLowerCase() }, select });
   }
 
-  update(id: string, data: Partial<Pick<Admin, 'name' | 'role' | 'isActive'>> & { passwordHash?: string }) {
-    return this.prisma.db.admin.update({ where: { id }, data, select });
+  async update(id: string, data: Partial<Pick<Admin, 'name' | 'role' | 'isActive'>> & { passwordHash?: string }) {
+    const admin = await this.prisma.db.admin.update({ where: { id }, data, select });
+    await this.prisma.afterCommit(() => this.cache.del(CacheKeys.adminAccess(id)));
+    return admin;
   }
 
   async recordFailedLogin(id: string, lockUntil: Date | null) {

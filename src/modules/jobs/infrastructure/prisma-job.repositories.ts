@@ -79,7 +79,7 @@ export class PrismaJobRepository extends JobRepository {
       ownerId: { notIn: [f.viewerId, ...f.excludeOwnerIds] },
       owner: { status: 'ACTIVE' },
       ...(f.categoryId ? { categoryId: f.categoryId } : {}),
-      ...(f.state ? { state: f.state } : {}),
+      ...(f.state ? { state: { equals: f.state, mode: 'insensitive' as const } } : {}),
       ...(f.suburb ? { suburb: { equals: f.suburb, mode: 'insensitive' } } : {}),
       ...(f.postcode ? { postcode: f.postcode } : {}),
       ...(f.q

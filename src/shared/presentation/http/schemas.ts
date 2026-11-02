@@ -1,20 +1,22 @@
 import { z } from 'zod';
 import { AU_STATES } from '../../domain/enums';
-import { isValidAbn, normaliseAbn, POSTCODE_REGEX, toAustralianE164 } from '../../domain/value-objects';
+import { isValidAbn, normaliseAbn, POSTCODE_REGEX, normalisePhone } from '../../domain/value-objects';
 
-/** Shared Zod building blocks for request DTOs (Australian formats). */
+/** Shared Zod building blocks for request DTOs. */
 
 export const auState = z.enum(AU_STATES);
-export const postcode = z.string().trim().regex(POSTCODE_REGEX, 'Postcode must be 4 digits');
+/** State, province or region (any country). */
+export const region = z.string().trim().min(1).max(80);
+export const postcode = z.string().trim().regex(POSTCODE_REGEX, 'Enter a valid postcode');
 export const suburb = z.string().trim().min(2).max(80);
 
-export const auPhone = z
+export const phone = z
   .string()
   .trim()
   .transform((v, ctx) => {
-    const e164 = toAustralianE164(v);
+    const e164 = normalisePhone(v);
     if (!e164) {
-      ctx.addIssue({ code: 'custom', message: 'Enter a valid Australian phone number, e.g. 0412 345 678' });
+      ctx.addIssue({ code: 'custom', message: 'Enter a valid phone number' });
       return z.NEVER;
     }
     return e164;
@@ -28,12 +30,19 @@ export const abn = z
 /** Dollars from the client become integer cents. */
 export const audCents = z.number().int().min(0).max(100_000_000);
 
-export const latitude = z.number().min(-44.5).max(-9); // mainland AU + Tasmania
-export const longitude = z.number().min(112).max(154.5);
+export const latitude = z.number().min(-90).max(90);
+export const longitude = z.number().min(-180).max(180);
 
-export const ianaAuTimezone = z
+export const ianaTimezone = z
   .string()
-  .regex(/^Australia\/[A-Za-z_]+$/, 'Must be an Australian timezone, e.g. Australia/Sydney');
+  .refine((tz) => {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: tz });
+      return true;
+    } catch {
+      return false;
+    }
+  }, 'Must be an IANA timezone, e.g. Asia/Kolkata');
 
 /** Multipart forms send JSON as a string field. */
 export const jsonString = <T extends z.ZodType>(schema: T) =>

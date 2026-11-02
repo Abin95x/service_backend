@@ -4,6 +4,7 @@ import { ProviderApplicationUseCases } from './application/provider-application.
 import { ProviderProfileUseCases } from './application/provider-profile.use-cases';
 import { ProviderApplicationRepository, ProviderProfileRepository } from './domain/provider';
 import { AbrAbnLookup } from './infrastructure/abr-abn-lookup';
+import { CachedAbnLookup } from './infrastructure/cached-abn-lookup';
 import {
   PrismaProviderApplicationRepository,
   PrismaProviderProfileRepository,
@@ -15,7 +16,8 @@ import { AdminProvidersController, ProviderController } from './presentation/pro
   providers: [
     ProviderApplicationUseCases,
     ProviderProfileUseCases,
-    { provide: AbnLookup, useClass: AbrAbnLookup },
+    AbrAbnLookup,
+    { provide: AbnLookup, useClass: CachedAbnLookup },
     { provide: ProviderApplicationRepository, useClass: PrismaProviderApplicationRepository },
     { provide: ProviderProfileRepository, useClass: PrismaProviderProfileRepository },
   ],

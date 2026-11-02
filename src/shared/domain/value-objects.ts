@@ -20,18 +20,20 @@ export function isValidAbn(input: string): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Phone — accept "04xx xxx xxx", "+61 4xx xxx xxx" etc., store as E.164.
+// Phone — any country. Recognised numbers ("04xx xxx xxx", "+91 98765 43210")
+// are stored as E.164; anything else with 7–15 digits is stored as typed digits.
 // ---------------------------------------------------------------------------
-export function toAustralianE164(input: string): string | null {
-  const phone = parsePhoneNumberFromString(input, 'AU');
-  if (!phone || phone.country !== 'AU' || !phone.isValid()) return null;
-  return phone.number; // +61XXXXXXXXX
+export function normalisePhone(input: string): string | null {
+  const parsed = parsePhoneNumberFromString(input, 'AU');
+  if (parsed?.isValid()) return parsed.number;
+  const raw = input.replace(/[\s().-]/g, '');
+  return /^\+?\d{7,15}$/.test(raw) ? raw : null;
 }
 
 // ---------------------------------------------------------------------------
-// Postcode — 4 digits
+// Postcode — any country: 3–10 letters/digits, optional space or dash
 // ---------------------------------------------------------------------------
-export const POSTCODE_REGEX = /^\d{4}$/;
+export const POSTCODE_REGEX = /^[A-Za-z0-9][A-Za-z0-9 -]{1,8}[A-Za-z0-9]$/;
 
 // ---------------------------------------------------------------------------
 // Money — integer AUD cents

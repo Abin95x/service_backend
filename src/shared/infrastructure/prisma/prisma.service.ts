@@ -16,6 +16,8 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PrismaService.name);
   readonly client: PrismaClient;
   readonly txStorage = new AsyncLocalStorage<Prisma.TransactionClient>();
+  /** Callbacks queued by afterCommit() for the active transaction. */
+  readonly commitHooks = new AsyncLocalStorage<Array<() => unknown>>();
 
   constructor(@Inject(APP_CONFIG) config: AppConfig) {
     const { connectionString, max } = toPgConnection(config.DATABASE_URL);
@@ -29,6 +31,16 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
 
   get db(): Db {
     return this.txStorage.getStore() ?? this.client;
+  }
+
+  /**
+   * Runs `fn` once the active transaction commits (skipped if it rolls back), or straight away
+   * outside a transaction. Use it to clear caches, so no request can re-cache pre-commit data.
+   */
+  async afterCommit(fn: () => unknown) {
+    const hooks = this.commitHooks.getStore();
+    if (hooks && this.txStorage.getStore()) hooks.push(fn);
+    else await fn();
   }
 
   async onModuleInit() {
