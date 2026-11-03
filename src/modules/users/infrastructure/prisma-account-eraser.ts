@@ -45,8 +45,8 @@ export class PrismaAccountEraser extends AccountEraser {
         where: { jobId: { in: ownJobIds }, status: 'PENDING' },
         data: { status: 'AUTO_REJECTED', decidedAt: now },
       });
-      await db.jobImage.deleteMany({ where: { jobId: { in: ownJobIds } } });
-      await db.jobLocation.deleteMany({ where: { jobId: { in: ownJobIds } } });
+      await db.jobImage.updateMany({ where: { jobId: { in: ownJobIds }, isActive: true }, data: { isActive: false } });
+      await db.jobLocation.updateMany({ where: { jobId: { in: ownJobIds }, isActive: true }, data: { isActive: false } });
     }
 
     // 2. Jobs assigned to the user as a provider go back to OPEN.
@@ -82,14 +82,21 @@ export class PrismaAccountEraser extends AccountEraser {
       select: { storageKey: true },
     });
     objectKeys.push(...docs.map((d) => d.storageKey));
-    await db.providerProfile.deleteMany({ where: { userId } });
-    await db.providerApplication.deleteMany({ where: { userId } });
+    // Soft delete only: rows are kept with isActive = false.
+    const off = { isActive: false };
+    const ofApp = { application: { userId }, isActive: true };
+    await db.providerCategory.updateMany({ where: { providerId: userId, isActive: true }, data: off });
+    await db.providerProfile.updateMany({ where: { userId, isActive: true }, data: off });
+    await db.providerApplicationCategory.updateMany({ where: ofApp, data: off });
+    await db.providerLicence.updateMany({ where: ofApp, data: off });
+    await db.applicationDocument.updateMany({ where: ofApp, data: off });
+    await db.providerApplication.updateMany({ where: { userId, isActive: true }, data: off });
 
     // 6. Account-scoped data.
-    await db.userSession.deleteMany({ where: { userId } });
-    await db.deviceToken.deleteMany({ where: { userId } });
-    await db.notification.deleteMany({ where: { userId } });
-    await db.userBlock.deleteMany({ where: { OR: [{ blockerId: userId }, { blockedId: userId }] } });
+    await db.userSession.updateMany({ where: { userId, isActive: true }, data: { ...off, revokedAt: now } });
+    await db.deviceToken.updateMany({ where: { userId, isActive: true }, data: off });
+    await db.notification.updateMany({ where: { userId, isActive: true }, data: off });
+    await db.userBlock.updateMany({ where: { isActive: true, OR: [{ blockerId: userId }, { blockedId: userId }] }, data: off });
 
     // 7. Anonymise the user row.
     await db.user.update({
@@ -97,6 +104,7 @@ export class PrismaAccountEraser extends AccountEraser {
       data: {
         status: 'DELETED',
         deletedAt: now,
+        isActive: false,
         googleSub: null,
         email: null,
         name: 'Deleted user',

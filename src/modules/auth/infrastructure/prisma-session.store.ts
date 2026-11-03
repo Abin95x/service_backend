@@ -19,10 +19,10 @@ export class PrismaSessionStore extends SessionStore {
 
   async findByHash(realm: Realm, tokenHash: string): Promise<StoredSession | null> {
     if (realm === 'user') {
-      const s = await this.prisma.db.userSession.findUnique({ where: { tokenHash } });
+      const s = await this.prisma.db.userSession.findUnique({ where: { tokenHash, isActive: true } });
       return s && { id: s.id, subjectId: s.userId, familyId: s.familyId, expiresAt: s.expiresAt, revokedAt: s.revokedAt };
     }
-    const s = await this.prisma.db.adminSession.findUnique({ where: { tokenHash } });
+    const s = await this.prisma.db.adminSession.findUnique({ where: { tokenHash, isActive: true } });
     return s && { id: s.id, subjectId: s.adminId, familyId: s.familyId, expiresAt: s.expiresAt, revokedAt: s.revokedAt };
   }
 
@@ -44,10 +44,13 @@ export class PrismaSessionStore extends SessionStore {
     else await this.prisma.db.adminSession.updateMany({ where: { adminId: subjectId, revokedAt: null }, data });
   }
 
+  /** Soft-deletes expired sessions (rows are kept). */
   async deleteExpired(before: Date) {
+    const where = { expiresAt: { lt: before }, isActive: true };
+    const data = { isActive: false };
     const [a, b] = await Promise.all([
-      this.prisma.db.userSession.deleteMany({ where: { expiresAt: { lt: before } } }),
-      this.prisma.db.adminSession.deleteMany({ where: { expiresAt: { lt: before } } }),
+      this.prisma.db.userSession.updateMany({ where, data }),
+      this.prisma.db.adminSession.updateMany({ where, data }),
     ]);
     return a.count + b.count;
   }

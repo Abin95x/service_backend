@@ -18,7 +18,7 @@ const person = { select: { id: true, name: true, photoKey: true } } as const;
 const summaryInclude = {
   category: { select: { id: true, name: true, slug: true } },
   owner: person,
-  images: { orderBy: { sortOrder: 'asc' }, select: { id: true, storageKey: true, width: true, height: true, sortOrder: true } },
+  images: { where: { isActive: true }, orderBy: { sortOrder: 'asc' }, select: { id: true, storageKey: true, width: true, height: true, sortOrder: true } },
   _count: { select: { requests: { where: { status: 'PENDING' } } } },
 } satisfies Prisma.JobInclude;
 
@@ -35,7 +35,9 @@ const toSummary = ({ _count, ...j }: SummaryRow): JobSummary => ({ ...j, request
 const toDetail = ({ _count, location, ...j }: DetailRow): JobDetail => ({
   ...j,
   requestCount: _count.requests,
-  location: location && {
+  // To-one relations can't be filtered in `include`, so a soft-deleted location is dropped here.
+  location: location?.isActive
+    ? {
     streetLine1: location.streetLine1,
     streetLine2: location.streetLine2,
     suburb: location.suburb,
@@ -45,7 +47,8 @@ const toDetail = ({ _count, location, ...j }: DetailRow): JobDetail => ({
     lng: location.lng,
     placeId: location.placeId,
     accessNotes: location.accessNotes,
-  },
+      }
+    : null,
 });
 
 const page = (cursor: string | undefined, limit: number) => ({
@@ -134,15 +137,16 @@ export class PrismaJobRepository extends JobRepository {
   }
 
   countImages(jobId: string) {
-    return this.prisma.db.jobImage.count({ where: { jobId } });
+    return this.prisma.db.jobImage.count({ where: { jobId, isActive: true } });
   }
 
   findImage(jobId: string, imageId: string) {
-    return this.prisma.db.jobImage.findFirst({ where: { id: imageId, jobId }, select: { id: true, storageKey: true } });
+    return this.prisma.db.jobImage.findFirst({ where: { id: imageId, jobId, isActive: true }, select: { id: true, storageKey: true } });
   }
 
+  /** Soft delete: the row is kept with isActive = false. */
   async deleteImage(imageId: string) {
-    await this.prisma.db.jobImage.delete({ where: { id: imageId } });
+    await this.prisma.db.jobImage.update({ where: { id: imageId }, data: { isActive: false } });
   }
 }
 
@@ -179,24 +183,29 @@ export class PrismaJobRequestRepository extends JobRequestRepository {
             name: true,
             photoKey: true,
             createdAt: true,
-            providerProfile: { select: { bio: true, categories: { select: { category: { select: { name: true } } } } } },
+            providerProfile: {
+              select: { bio: true, isActive: true, categories: { where: { isActive: true }, select: { category: { select: { name: true } } } } },
+            },
             _count: { select: { assignedJobs: { where: { status: 'COMPLETED' } } } },
           },
         },
       },
     });
-    return rows.map(({ provider, ...r }) => ({
-      ...r,
-      provider: {
-        id: provider.id,
-        name: provider.name,
-        photoKey: provider.photoKey,
-        bio: provider.providerProfile?.bio ?? null,
-        categories: provider.providerProfile?.categories.map((c) => c.category.name) ?? [],
-        completedJobs: provider._count.assignedJobs,
-        memberSince: provider.createdAt,
-      },
-    }));
+    return rows.map(({ provider, ...r }) => {
+      const profile = provider.providerProfile?.isActive ? provider.providerProfile : null;
+      return {
+        ...r,
+        provider: {
+          id: provider.id,
+          name: provider.name,
+          photoKey: provider.photoKey,
+          bio: profile?.bio ?? null,
+          categories: profile?.categories.map((c) => c.category.name) ?? [],
+          completedJobs: provider._count.assignedJobs,
+          memberSince: provider.createdAt,
+        },
+      };
+    });
   }
 
   async listForProvider(providerId: string, cursor: string | undefined, limit: number) {

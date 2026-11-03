@@ -11,10 +11,12 @@ import {
   ProviderProfileRepository,
 } from '../domain/provider';
 
+const active = { isActive: true } as const;
+
 const appInclude = {
-  categories: { include: { category: { select: { id: true, name: true } } } },
-  licences: { include: { category: { select: { name: true } } } },
-  documents: { orderBy: { createdAt: 'asc' } },
+  categories: { where: active, include: { category: { select: { id: true, name: true } } } },
+  licences: { where: active, include: { category: { select: { name: true } } } },
+  documents: { where: active, orderBy: { createdAt: 'asc' } },
 } satisfies Prisma.ProviderApplicationInclude;
 
 type AppRow = Prisma.ProviderApplicationGetPayload<{ include: typeof appInclude }>;
@@ -98,13 +100,13 @@ export class PrismaProviderApplicationRepository extends ProviderApplicationRepo
   }
 
   async findById(id: string) {
-    const a = await this.prisma.db.providerApplication.findUnique({ where: { id }, include: appInclude });
+    const a = await this.prisma.db.providerApplication.findUnique({ where: { id, ...active }, include: appInclude });
     return a ? toApplication(a) : null;
   }
 
   async findLatestForUser(userId: string) {
     const a = await this.prisma.db.providerApplication.findFirst({
-      where: { userId },
+      where: { userId, ...active },
       orderBy: { submittedAt: 'desc' },
       include: appInclude,
     });
@@ -112,11 +114,12 @@ export class PrismaProviderApplicationRepository extends ProviderApplicationRepo
   }
 
   async hasPending(userId: string) {
-    return (await this.prisma.db.providerApplication.count({ where: { userId, status: 'PENDING' } })) > 0;
+    return (await this.prisma.db.providerApplication.count({ where: { userId, status: 'PENDING', ...active } })) > 0;
   }
 
   async list(filter: { status?: ProviderApplication['status']; q?: string }, skip: number, take: number) {
     const where: Prisma.ProviderApplicationWhereInput = {
+      ...active,
       ...(filter.status ? { status: filter.status } : {}),
       ...(filter.q
         ? {
@@ -135,7 +138,7 @@ export class PrismaProviderApplicationRepository extends ProviderApplicationRepo
         skip,
         take,
         include: {
-          categories: { include: { category: { select: { id: true, name: true } } } },
+          categories: { where: active, include: { category: { select: { id: true, name: true } } } },
           user: { select: { name: true, email: true } },
         },
       }),
@@ -164,7 +167,7 @@ export class PrismaProviderApplicationRepository extends ProviderApplicationRepo
 
   documentsDueForPurge(now: Date, take: number) {
     return this.prisma.db.applicationDocument.findMany({
-      where: { purgeAfter: { lte: now }, purgedAt: null },
+      where: { purgeAfter: { lte: now }, purgedAt: null, ...active },
       select: { id: true, storageKey: true },
       take,
     });
@@ -176,7 +179,7 @@ export class PrismaProviderApplicationRepository extends ProviderApplicationRepo
 }
 
 const profileInclude = {
-  categories: { include: { category: { select: { id: true, name: true, slug: true } } } },
+  categories: { where: active, include: { category: { select: { id: true, name: true, slug: true } } } },
 } satisfies Prisma.ProviderProfileInclude;
 
 type ProfileRow = Prisma.ProviderProfileGetPayload<{ include: typeof profileInclude }>;
@@ -202,8 +205,23 @@ export class PrismaProviderProfileRepository extends ProviderProfileRepository {
   }
 
   async findByUserId(userId: string) {
-    const p = await this.prisma.db.providerProfile.findUnique({ where: { userId }, include: profileInclude });
+    const p = await this.prisma.db.providerProfile.findUnique({ where: { userId, ...active }, include: profileInclude });
     return p ? toProfile(p) : null;
+  }
+
+  /** Soft-deletes categories no longer chosen and (re)activates the chosen ones. */
+  private async setCategories(providerId: string, categoryIds: string[]) {
+    await this.prisma.db.providerCategory.updateMany({
+      where: { providerId, categoryId: { notIn: categoryIds }, ...active },
+      data: { isActive: false },
+    });
+    for (const categoryId of categoryIds) {
+      await this.prisma.db.providerCategory.upsert({
+        where: { providerId_categoryId: { providerId, categoryId } },
+        create: { providerId, categoryId },
+        update: active,
+      });
+    }
   }
 
   async upsertFromApplication(app: ProviderApplication) {
@@ -216,24 +234,20 @@ export class PrismaProviderProfileRepository extends ProviderProfileRepository {
       status: 'ACTIVE' as const,
       suspendedAt: null,
       suspendedReason: null,
+      isActive: true,
     };
     await this.prisma.db.providerProfile.upsert({ where: { userId: app.userId }, create: { userId: app.userId, ...data }, update: data });
-    await this.prisma.db.providerCategory.deleteMany({ where: { providerId: app.userId } });
-    await this.prisma.db.providerCategory.createMany({
-      data: app.categories.map((c) => ({ providerId: app.userId, categoryId: c.id })),
-    });
+    await this.setCategories(
+      app.userId,
+      app.categories.map((c) => c.id),
+    );
     await this.prisma.afterCommit(() => this.cache.del(CacheKeys.userAccess(app.userId)));
     return (await this.findByUserId(app.userId))!;
   }
 
   async update(userId: string, input: { bio?: string | null; categoryIds?: string[] }) {
     if (input.bio !== undefined) await this.prisma.db.providerProfile.update({ where: { userId }, data: { bio: input.bio } });
-    if (input.categoryIds) {
-      await this.prisma.db.providerCategory.deleteMany({ where: { providerId: userId } });
-      await this.prisma.db.providerCategory.createMany({
-        data: input.categoryIds.map((categoryId) => ({ providerId: userId, categoryId })),
-      });
-    }
+    if (input.categoryIds) await this.setCategories(userId, input.categoryIds);
     return (await this.findByUserId(userId))!;
   }
 

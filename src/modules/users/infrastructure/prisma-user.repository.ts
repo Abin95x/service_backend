@@ -6,9 +6,9 @@ import { CacheService } from '../../../shared/infrastructure/cache/cache.service
 import { PrismaService } from '../../../shared/infrastructure/prisma/prisma.service';
 import { NewUser, ProfileUpdate, User, UserRepository } from '../domain/user';
 
-const include = { providerProfile: { select: { status: true } } } as const;
+const include = { providerProfile: { select: { status: true, isActive: true } } } as const;
 
-type Row = UserRow & { providerProfile: { status: ProviderStatus } | null };
+type Row = UserRow & { providerProfile: { status: ProviderStatus; isActive: boolean } | null };
 
 export const toUser = ({ providerProfile, ...u }: Row): User => ({
   id: u.id,
@@ -23,7 +23,7 @@ export const toUser = ({ providerProfile, ...u }: Row): User => ({
   timezone: u.timezone,
   status: u.status,
   createdAt: u.createdAt,
-  provider: providerProfile ? { status: providerProfile.status } : null,
+  provider: providerProfile?.isActive ? { status: providerProfile.status } : null,
 });
 
 @Injectable()

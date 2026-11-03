@@ -13,17 +13,18 @@ export class PrismaBlockRepository extends BlockRepository {
     await this.prisma.db.userBlock.upsert({
       where: { blockerId_blockedId: { blockerId, blockedId } },
       create: { blockerId, blockedId },
-      update: {},
+      // Re-blocking reactivates a soft-deleted block.
+      update: { isActive: true, createdAt: new Date() },
     });
   }
 
   async unblock(blockerId: string, blockedId: string) {
-    await this.prisma.db.userBlock.deleteMany({ where: { blockerId, blockedId } });
+    await this.prisma.db.userBlock.updateMany({ where: { blockerId, blockedId, isActive: true }, data: { isActive: false } });
   }
 
   async listBlocked(blockerId: string) {
     const rows = await this.prisma.db.userBlock.findMany({
-      where: { blockerId },
+      where: { blockerId, isActive: true },
       include: { blocked: { select: { id: true, name: true, photoKey: true } } },
       orderBy: { createdAt: 'desc' },
     });
@@ -32,14 +33,14 @@ export class PrismaBlockRepository extends BlockRepository {
 
   async isBlockedEitherWay(a: string, b: string) {
     const n = await this.prisma.db.userBlock.count({
-      where: { OR: [{ blockerId: a, blockedId: b }, { blockerId: b, blockedId: a }] },
+      where: { isActive: true, OR: [{ blockerId: a, blockedId: b }, { blockerId: b, blockedId: a }] },
     });
     return n > 0;
   }
 
   async relatedBlockIds(userId: string) {
     const rows = await this.prisma.db.userBlock.findMany({
-      where: { OR: [{ blockerId: userId }, { blockedId: userId }] },
+      where: { isActive: true, OR: [{ blockerId: userId }, { blockedId: userId }] },
       select: { blockerId: true, blockedId: true },
     });
     return [...new Set(rows.map((r) => (r.blockerId === userId ? r.blockedId : r.blockerId)))];

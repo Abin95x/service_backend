@@ -18,8 +18,8 @@ export class PrismaAdminReadModel extends AdminReadModel {
   async stats() {
     const [users, providers, pendingApplications, openJobs, assignedJobs, completedJobs, openReports, openIncidents] = await Promise.all([
       this.db.user.count({ where: { status: { not: 'DELETED' } } }),
-      this.db.providerProfile.count({ where: { status: 'ACTIVE' } }),
-      this.db.providerApplication.count({ where: { status: 'PENDING' } }),
+      this.db.providerProfile.count({ where: { status: 'ACTIVE', isActive: true } }),
+      this.db.providerApplication.count({ where: { status: 'PENDING', isActive: true } }),
       this.db.job.count({ where: { status: 'OPEN' } }),
       this.db.job.count({ where: { status: 'ASSIGNED' } }),
       this.db.job.count({ where: { status: 'COMPLETED' } }),
@@ -32,8 +32,8 @@ export class PrismaAdminReadModel extends AdminReadModel {
   async listUsers(f: { q?: string; status?: 'ACTIVE' | 'SUSPENDED' | 'DELETED'; isProvider?: boolean }, skip: number, take: number) {
     const where: Prisma.UserWhereInput = {
       ...(f.status ? { status: f.status } : {}),
-      ...(f.isProvider === true ? { providerProfile: { isNot: null } } : {}),
-      ...(f.isProvider === false ? { providerProfile: { is: null } } : {}),
+      ...(f.isProvider === true ? { providerProfile: { is: { isActive: true } } } : {}),
+      ...(f.isProvider === false ? { NOT: { providerProfile: { is: { isActive: true } } } } : {}),
       ...(f.q
         ? {
             OR: [
@@ -45,7 +45,7 @@ export class PrismaAdminReadModel extends AdminReadModel {
           }
         : {}),
     };
-    return Promise.all([
+    const [rows, total] = await Promise.all([
       this.db.user.findMany({
         where,
         orderBy: { createdAt: 'desc' },
@@ -61,16 +61,19 @@ export class PrismaAdminReadModel extends AdminReadModel {
           status: true,
           createdAt: true,
           lastSeenAt: true,
-          providerProfile: { select: { status: true } },
+          providerProfile: { select: { status: true, isActive: true } },
           _count: { select: { jobs: true, reportsReceived: true } },
         },
       }),
       this.db.user.count({ where }),
     ]);
+    // To-one relations can't be filtered in `select`, so a soft-deleted profile is dropped here.
+    const items = rows.map(({ providerProfile: p, ...u }) => ({ ...u, providerProfile: p?.isActive ? { status: p.status } : null }));
+    return [items, total] as [typeof items, number];
   }
 
-  userDetail(id: string) {
-    return this.db.user.findUnique({
+  async userDetail(id: string) {
+    const u = await this.db.user.findUnique({
       where: { id },
       select: {
         id: true,
@@ -89,9 +92,10 @@ export class PrismaAdminReadModel extends AdminReadModel {
         lastSeenAt: true,
         createdAt: true,
         providerProfile: {
-          include: { categories: { include: { category: { select: { id: true, name: true } } } } },
+          include: { categories: { where: { isActive: true }, include: { category: { select: { id: true, name: true } } } } },
         },
         providerApplications: {
+          where: { isActive: true },
           orderBy: { submittedAt: 'desc' },
           select: { id: true, status: true, submittedAt: true, reviewedAt: true, rejectionReason: true },
         },
@@ -106,11 +110,13 @@ export class PrismaAdminReadModel extends AdminReadModel {
             assignedJobs: { where: { status: 'COMPLETED' } },
             reportsReceived: true,
             reportsMade: true,
-            blocksReceived: true,
+            blocksReceived: { where: { isActive: true } },
           },
         },
       },
     });
+    if (!u) return null;
+    return { ...u, providerProfile: u.providerProfile?.isActive ? u.providerProfile : null };
   }
 
   async listJobs(f: { q?: string; status?: 'OPEN' | 'ASSIGNED' | 'COMPLETED' | 'CANCELLED'; categoryId?: string; ownerId?: string }, skip: number, take: number) {

@@ -175,6 +175,7 @@ model User {
   suspendedReason String?   @map("suspended_reason")
   deletedAt       DateTime? @map("deleted_at") @db.Timestamptz
   lastSeenAt      DateTime? @map("last_seen_at") @db.Timestamptz
+  isActive        Boolean   @default(true) @map("is_active") // false = soft-deleted
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -211,6 +212,7 @@ model UserSession {
   ipAddress  String?   @map("ip_address")
   expiresAt  DateTime  @map("expires_at") @db.Timestamptz
   revokedAt  DateTime? @map("revoked_at") @db.Timestamptz
+  isActive   Boolean   @default(true) @map("is_active") // false = soft-deleted
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
   lastUsedAt DateTime? @map("last_used_at") @db.Timestamptz
 
@@ -233,6 +235,7 @@ model LegalDocument {
   title       String
   contentMd   String            @map("content_md") // Markdown body
   publishedAt DateTime?         @map("published_at") @db.Timestamptz // null = draft
+  isActive    Boolean           @default(true) @map("is_active") // false = soft-deleted
   createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz
 
   acceptances LegalAcceptance[]
@@ -249,6 +252,7 @@ model LegalAcceptance {
   acceptedAt      DateTime @default(now()) @map("accepted_at") @db.Timestamptz
   ipAddress       String?  @map("ip_address")
   userAgent       String?  @map("user_agent")
+  isActive        Boolean  @default(true) @map("is_active") // false = soft-deleted
 
   user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   legalDocument LegalDocument @relation(fields: [legalDocumentId], references: [id], onDelete: Restrict)
@@ -319,6 +323,7 @@ model ProviderApplication {
   reviewedAt      DateTime? @map("reviewed_at") @db.Timestamptz
   rejectionReason String?   @map("rejection_reason")
 
+  isActive    Boolean  @default(true) @map("is_active") // false = soft-deleted
   submittedAt DateTime @default(now()) @map("submitted_at") @db.Timestamptz
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -336,8 +341,9 @@ model ProviderApplication {
 }
 
 model ProviderApplicationCategory {
-  applicationId String @map("application_id") @db.Uuid
-  categoryId    String @map("category_id") @db.Uuid
+  applicationId String  @map("application_id") @db.Uuid
+  categoryId    String  @map("category_id") @db.Uuid
+  isActive      Boolean @default(true) @map("is_active") // false = soft-deleted
 
   application ProviderApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
   category    Category            @relation(fields: [categoryId], references: [id], onDelete: Restrict)
@@ -356,6 +362,7 @@ model ProviderLicence {
   licenceNumber String          @map("licence_number")
   licenceClass  String?         @map("licence_class")
   expiresAt     DateTime?       @map("expires_at") @db.Date
+  isActive      Boolean         @default(true) @map("is_active") // false = soft-deleted
   createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz
 
   application ProviderApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
@@ -379,6 +386,7 @@ model ApplicationDocument {
   sizeBytes     Int                     @map("size_bytes")
   purgeAfter    DateTime?               @map("purge_after") @db.Timestamptz
   purgedAt      DateTime?               @map("purged_at") @db.Timestamptz
+  isActive      Boolean                 @default(true) @map("is_active") // false = soft-deleted
   createdAt     DateTime                @default(now()) @map("created_at") @db.Timestamptz
 
   application ProviderApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
@@ -402,6 +410,7 @@ model ProviderProfile {
   approvedAt            DateTime       @map("approved_at") @db.Timestamptz
   suspendedAt           DateTime?      @map("suspended_at") @db.Timestamptz
   suspendedReason       String?        @map("suspended_reason")
+  isActive              Boolean        @default(true) @map("is_active") // false = soft-deleted
   createdAt             DateTime       @default(now()) @map("created_at") @db.Timestamptz
   updatedAt             DateTime       @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -414,8 +423,9 @@ model ProviderProfile {
 }
 
 model ProviderCategory {
-  providerId String @map("provider_id") @db.Uuid
-  categoryId String @map("category_id") @db.Uuid
+  providerId String  @map("provider_id") @db.Uuid
+  categoryId String  @map("category_id") @db.Uuid
+  isActive   Boolean @default(true) @map("is_active") // false = soft-deleted
 
   provider ProviderProfile @relation(fields: [providerId], references: [userId], onDelete: Cascade)
   category Category        @relation(fields: [categoryId], references: [id], onDelete: Restrict)
@@ -455,6 +465,7 @@ model Job {
   completedAt        DateTime? @map("completed_at") @db.Timestamptz
   cancelledAt        DateTime? @map("cancelled_at") @db.Timestamptz
   cancelReason       String?   @map("cancel_reason")
+  isActive           Boolean   @default(true) @map("is_active") // false = soft-deleted
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -488,6 +499,7 @@ model JobLocation {
   lng         Float
   placeId     String? @map("place_id") // Google Places ID
   accessNotes String? @map("access_notes") // e.g. gate code; shown after assignment
+  isActive    Boolean @default(true) @map("is_active") // false = soft-deleted
 
   job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
 
@@ -502,6 +514,7 @@ model JobImage {
   width      Int?
   height     Int?
   sortOrder  Int      @default(0) @map("sort_order")
+  isActive   Boolean  @default(true) @map("is_active") // false = soft-deleted
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
@@ -517,6 +530,7 @@ model JobRequest {
   status     JobRequestStatus @default(PENDING)
   message    String? // optional note from provider
   decidedAt  DateTime?        @map("decided_at") @db.Timestamptz
+  isActive   Boolean          @default(true) @map("is_active") // false = soft-deleted
   createdAt  DateTime         @default(now()) @map("created_at") @db.Timestamptz
   updatedAt  DateTime         @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -544,6 +558,7 @@ model ChatRoom {
   ownerLastReadAt    DateTime?      @map("owner_last_read_at") @db.Timestamptz
   providerLastReadAt DateTime?      @map("provider_last_read_at") @db.Timestamptz
   lastMessageAt      DateTime?      @map("last_message_at") @db.Timestamptz
+  isActive           Boolean        @default(true) @map("is_active") // false = soft-deleted
   createdAt          DateTime       @default(now()) @map("created_at") @db.Timestamptz
 
   job      Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
@@ -569,6 +584,7 @@ model Message {
   imageKey  String?     @map("image_key") // IMAGE (EXIF stripped)
   lat       Float? // LOCATION
   lng       Float?
+  isActive  Boolean     @default(true) @map("is_active") // false = soft-deleted
   createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz
 
   room    ChatRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
@@ -587,6 +603,7 @@ model Message {
 model UserBlock {
   blockerId String   @map("blocker_id") @db.Uuid
   blockedId String   @map("blocked_id") @db.Uuid
+  isActive  Boolean  @default(true) @map("is_active") // false = soft-deleted
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   blocker User @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
@@ -610,6 +627,7 @@ model Report {
   resolvedById   String?      @map("resolved_by_id") @db.Uuid
   resolvedAt     DateTime?    @map("resolved_at") @db.Timestamptz
   resolutionNote String?      @map("resolution_note")
+  isActive       Boolean      @default(true) @map("is_active") // false = soft-deleted
   createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
   updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -644,6 +662,7 @@ model Notification {
   data      Json? // deep-link payload, e.g. { jobId, roomId }
   readAt    DateTime?        @map("read_at") @db.Timestamptz
   pushedAt  DateTime?        @map("pushed_at") @db.Timestamptz
+  isActive  Boolean          @default(true) @map("is_active") // false = soft-deleted
   createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -659,6 +678,7 @@ model DeviceToken {
   token      String         @unique
   platform   DevicePlatform
   lastSeenAt DateTime       @default(now()) @map("last_seen_at") @db.Timestamptz
+  isActive   Boolean        @default(true) @map("is_active") // false = soft-deleted
   createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -701,6 +721,7 @@ model AdminSession {
   ipAddress  String?   @map("ip_address")
   expiresAt  DateTime  @map("expires_at") @db.Timestamptz
   revokedAt  DateTime? @map("revoked_at") @db.Timestamptz
+  isActive   Boolean   @default(true) @map("is_active") // false = soft-deleted
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
   lastUsedAt DateTime? @map("last_used_at") @db.Timestamptz
 
@@ -723,6 +744,7 @@ model AdminAuditLog {
   after      Json?
   ipAddress  String?  @map("ip_address")
   userAgent  String?  @map("user_agent")
+  isActive   Boolean  @default(true) @map("is_active") // false = soft-deleted
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   admin Admin? @relation(fields: [adminId], references: [id], onDelete: Restrict)
@@ -749,6 +771,7 @@ model SecurityIncident {
   assessedAt        DateTime?                @map("assessed_at") @db.Timestamptz // NDB: assess within 30 days
   notifiedAt        DateTime?                @map("notified_at") @db.Timestamptz
   closedAt          DateTime?                @map("closed_at") @db.Timestamptz
+  isActive          Boolean                  @default(true) @map("is_active") // false = soft-deleted
   createdAt         DateTime                 @default(now()) @map("created_at") @db.Timestamptz
   updatedAt         DateTime                 @updatedAt @map("updated_at") @db.Timestamptz
 

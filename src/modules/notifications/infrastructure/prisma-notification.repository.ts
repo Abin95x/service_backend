@@ -43,7 +43,7 @@ export class PrismaNotificationRepository extends NotificationRepository {
 
   async listForUser(userId: string, cursor: string | undefined, limit: number) {
     const rows = await this.prisma.db.notification.findMany({
-      where: { userId, ...(cursor ? { id: { lt: cursor } } : {}) },
+      where: { userId, isActive: true, ...(cursor ? { id: { lt: cursor } } : {}) },
       orderBy: { id: 'desc' },
       take: limit + 1,
     });
@@ -52,13 +52,13 @@ export class PrismaNotificationRepository extends NotificationRepository {
 
   unreadCount(userId: string) {
     return this.cache.wrap(CacheKeys.unreadNotifications(userId), CacheTtl.unreadNotifications, () =>
-      this.prisma.db.notification.count({ where: { userId, readAt: null } }),
+      this.prisma.db.notification.count({ where: { userId, readAt: null, isActive: true } }),
     );
   }
 
   async markRead(userId: string, id: string) {
     const res = await this.prisma.db.notification.updateMany({
-      where: { id, userId, readAt: null },
+      where: { id, userId, readAt: null, isActive: true },
       data: { readAt: new Date() },
     });
     if (res.count > 0) await this.clearUnread(userId);
@@ -66,7 +66,7 @@ export class PrismaNotificationRepository extends NotificationRepository {
   }
 
   async markAllRead(userId: string) {
-    await this.prisma.db.notification.updateMany({ where: { userId, readAt: null }, data: { readAt: new Date() } });
+    await this.prisma.db.notification.updateMany({ where: { userId, readAt: null, isActive: true }, data: { readAt: new Date() } });
     await this.clearUnread(userId);
   }
 }
@@ -82,20 +82,21 @@ export class PrismaDeviceTokenRepository extends DeviceTokenRepository {
     await this.prisma.db.deviceToken.upsert({
       where: { token },
       create: { userId, token, platform },
-      update: { userId, platform, lastSeenAt: new Date() },
+      // Re-registering reactivates a soft-deleted token.
+      update: { userId, platform, lastSeenAt: new Date(), isActive: true },
     });
   }
 
   async remove(userId: string, token: string) {
-    await this.prisma.db.deviceToken.deleteMany({ where: { userId, token } });
+    await this.prisma.db.deviceToken.updateMany({ where: { userId, token, isActive: true }, data: { isActive: false } });
   }
 
   async removeTokens(tokens: string[]) {
-    await this.prisma.db.deviceToken.deleteMany({ where: { token: { in: tokens } } });
+    await this.prisma.db.deviceToken.updateMany({ where: { token: { in: tokens }, isActive: true }, data: { isActive: false } });
   }
 
   async tokensForUser(userId: string) {
-    const rows = await this.prisma.db.deviceToken.findMany({ where: { userId }, select: { token: true } });
+    const rows = await this.prisma.db.deviceToken.findMany({ where: { userId, isActive: true }, select: { token: true } });
     return rows.map((r) => r.token);
   }
 }
