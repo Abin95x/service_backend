@@ -307,14 +307,6 @@ model ProviderApplication {
   postcode  String  @db.VarChar(12)
   bio       String?
 
-  // ABN (11 digits, checksum validated) and ABN Lookup snapshot
-  abn               String    @db.Char(11)
-  abnEntityName     String?   @map("abn_entity_name")
-  abnStatus         String?   @map("abn_status") // e.g. "Active"
-  abnGstRegistered  Boolean?  @map("abn_gst_registered")
-  abnLookupResponse Json?     @map("abn_lookup_response")
-  abnCheckedAt      DateTime? @map("abn_checked_at") @db.Timestamptz
-
   // Insurance (optional)
   insuranceProvider     String?   @map("insurance_provider")
   insurancePolicyNumber String?   @map("insurance_policy_number")
@@ -406,8 +398,6 @@ model ProviderProfile {
   userId                String         @id @map("user_id") @db.Uuid
   status                ProviderStatus @default(ACTIVE)
   bio                   String?
-  abn                   String         @db.Char(11)
-  gstRegistered         Boolean        @default(false) @map("gst_registered")
   approvedApplicationId String         @unique @map("approved_application_id") @db.Uuid
   approvedAt            DateTime       @map("approved_at") @db.Timestamptz
   suspendedAt           DateTime?      @map("suspended_at") @db.Timestamptz

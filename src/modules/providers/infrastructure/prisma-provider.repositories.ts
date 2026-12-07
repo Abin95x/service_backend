@@ -31,11 +31,6 @@ const toApplication = (a: AppRow): ProviderApplication => ({
   state: a.state,
   postcode: a.postcode,
   bio: a.bio,
-  abn: a.abn,
-  abnEntityName: a.abnEntityName,
-  abnStatus: a.abnStatus,
-  abnGstRegistered: a.abnGstRegistered,
-  abnCheckedAt: a.abnCheckedAt,
   insuranceProvider: a.insuranceProvider,
   insurancePolicyNumber: a.insurancePolicyNumber,
   insuranceExpiresAt: a.insuranceExpiresAt,
@@ -81,12 +76,6 @@ export class PrismaProviderApplicationRepository extends ProviderApplicationRepo
         state: i.state,
         postcode: i.postcode,
         bio: i.bio,
-        abn: i.abn,
-        abnEntityName: i.abnEntityName,
-        abnStatus: i.abnStatus,
-        abnGstRegistered: i.abnGstRegistered,
-        abnLookupResponse: i.abnLookupResponse as Prisma.InputJsonValue,
-        abnCheckedAt: new Date(),
         insuranceProvider: i.insuranceProvider,
         insurancePolicyNumber: i.insurancePolicyNumber,
         insuranceExpiresAt: i.insuranceExpiresAt,
@@ -125,7 +114,6 @@ export class PrismaProviderApplicationRepository extends ProviderApplicationRepo
         ? {
             OR: [
               { legalName: { contains: filter.q, mode: 'insensitive' } },
-              { abn: { contains: filter.q.replace(/\s/g, '') } },
               { user: { email: { contains: filter.q, mode: 'insensitive' } } },
             ],
           }
@@ -144,7 +132,7 @@ export class PrismaProviderApplicationRepository extends ProviderApplicationRepo
       }),
       this.prisma.db.providerApplication.count({ where }),
     ]);
-    const items = rows.map(({ user, categories, abnLookupResponse: _r, updatedAt: _u, ...a }) => ({
+    const items = rows.map(({ user, categories, updatedAt: _u, ...a }) => ({
       ...a,
       categories: categories.map((c) => c.category),
       userName: user.name,
@@ -188,8 +176,6 @@ const toProfile = (p: ProfileRow): ProviderProfile => ({
   userId: p.userId,
   status: p.status,
   bio: p.bio,
-  abn: p.abn,
-  gstRegistered: p.gstRegistered,
   approvedApplicationId: p.approvedApplicationId,
   approvedAt: p.approvedAt,
   categories: p.categories.map((c) => c.category),
@@ -227,8 +213,6 @@ export class PrismaProviderProfileRepository extends ProviderProfileRepository {
   async upsertFromApplication(app: ProviderApplication) {
     const data = {
       bio: app.bio,
-      abn: app.abn,
-      gstRegistered: app.abnGstRegistered ?? false,
       approvedApplicationId: app.id,
       approvedAt: new Date(),
       status: 'ACTIVE' as const,

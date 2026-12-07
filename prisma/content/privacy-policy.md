@@ -7,7 +7,7 @@ We handle personal information in line with the *Privacy Act 1988* (Cth) and the
 ## What we collect and why
 - **Account details** (name, email from Google sign-in, photo, phone, suburb): to run your account and let others recognise you.
 - **Job details and address**: the exact address is shown only to the provider you choose, after you accept them.
-- **Provider applications** (legal name, ABN, licences, insurance, photo ID): to verify providers. ID documents are visible only to our verification team and are deleted when no longer needed.
+- **Provider applications** (legal name, licences, insurance, photo ID): to verify providers. ID documents are visible only to our verification team and are deleted when no longer needed.
 - **Messages, photos and shared locations in chat**: to let you arrange the work, and to investigate reports.
 
 Photo location data (EXIF/GPS) is removed from images when they are uploaded.

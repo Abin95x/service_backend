@@ -17,7 +17,7 @@ import {
   type UserPrincipal,
 } from '../../../shared/presentation/http/auth.decorators';
 import { offsetQuerySchema } from '../../../shared/presentation/http/pagination';
-import { abn, auState, jsonString, phone, postcode, region, suburb } from '../../../shared/presentation/http/schemas';
+import { auState, jsonString, phone, postcode, region, suburb } from '../../../shared/presentation/http/schemas';
 import { MAX_DOCUMENT_BYTES } from '../../storage/application/upload-processor';
 import { UPLOAD_THROTTLE } from '../../users/presentation/me.controller';
 import { ProviderApplicationUseCases } from '../application/provider-application.use-cases';
@@ -33,7 +33,6 @@ export const applicationPayloadSchema = z.object({
   state: region,
   postcode,
   bio: z.string().trim().max(2000).nullish(),
-  abn,
   categoryIds: z.array(z.uuid()).min(1).max(10),
   licences: z
     .array(
@@ -60,7 +59,6 @@ class SubmitApplicationDto extends createZodDto(z.object({ payload: jsonString(a
 class UpdateProviderProfileDto extends createZodDto(
   z.object({ bio: z.string().trim().max(2000).nullable().optional(), categoryIds: z.array(z.uuid()).max(10).optional() }),
 ) {}
-class AbnParamDto extends createZodDto(z.object({ abn })) {}
 class ListApplicationsDto extends createZodDto(
   offsetQuerySchema.extend({ status: z.enum(['PENDING', 'APPROVED', 'REJECTED']).optional(), q: z.string().trim().max(100).optional() }),
 ) {}
@@ -78,12 +76,6 @@ export class ProviderController {
     private readonly applications: ProviderApplicationUseCases,
     private readonly profiles: ProviderProfileUseCases,
   ) {}
-
-  @Get('abn/:abn')
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
-  checkAbn(@Param() p: AbnParamDto) {
-    return this.applications.checkAbn(p.abn);
-  }
 
   /** Latest application (any status), or null. */
   @Get('application')
@@ -109,7 +101,7 @@ export class ProviderController {
       type: 'object',
       required: ['payload', 'idDocument'],
       properties: {
-        payload: { type: 'string', description: 'JSON: legalName, phone, suburb, state, postcode, bio, abn, categoryIds, licences[], insurance' },
+        payload: { type: 'string', description: 'JSON: legalName, phone, suburb, state, postcode, bio, categoryIds, licences[], insurance' },
         idDocument: { type: 'string', format: 'binary' },
         licenceDocuments: { type: 'array', items: { type: 'string', format: 'binary' } },
         insuranceDocument: { type: 'string', format: 'binary' },

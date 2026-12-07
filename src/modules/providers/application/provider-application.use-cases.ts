@@ -12,7 +12,6 @@ import { StorageKeys } from '../../storage/application/storage-keys';
 import { UploadedFile, UploadProcessor } from '../../storage/application/upload-processor';
 import { UserRepository } from '../../users/domain/user';
 import { DocumentInput, LicenceInput, ProviderApplicationRepository, ProviderProfileRepository } from '../domain/provider';
-import { AbnLookup } from './abn-lookup.port';
 
 export interface SubmitApplicationInput {
   legalName: string;
@@ -21,7 +20,6 @@ export interface SubmitApplicationInput {
   state: string;
   postcode: string;
   bio?: string | null;
-  abn: string; // checksum-valid (validated by DTO)
   categoryIds: string[];
   licences: LicenceInput[];
   insurance?: { provider: string; policyNumber: string; expiresAt?: Date | null } | null;
@@ -42,7 +40,6 @@ export class ProviderApplicationUseCases {
     private readonly profiles: ProviderProfileRepository,
     private readonly categories: CategoryRepository,
     private readonly users: UserRepository,
-    private readonly abnLookup: AbnLookup,
     private readonly storage: ObjectStorage,
     private readonly uploads: UploadProcessor,
     private readonly notifications: NotificationService,
@@ -50,12 +47,6 @@ export class ProviderApplicationUseCases {
     private readonly uow: UnitOfWork,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
-
-  async checkAbn(abn: string) {
-    const details = await this.abnLookup.lookup(abn);
-    if (!details) throw Errors.unprocessable('ABN_NOT_FOUND', 'This ABN is not on the Australian Business Register');
-    return { abn: details.abn, status: details.status, entityName: details.entityName, businessNames: details.businessNames, gstRegistered: details.gstRegistered };
-  }
 
   async submit(userId: string, input: SubmitApplicationInput, files: ApplicationFiles) {
     const user = await this.users.findById(userId);
@@ -82,11 +73,6 @@ export class ProviderApplicationUseCases {
       throw Errors.validation('INVALID_LICENCE', 'Each licence must match one of the selected categories');
     }
 
-    // ABN must be active on the register
-    const abn = await this.abnLookup.lookup(input.abn);
-    if (!abn) throw Errors.unprocessable('ABN_NOT_FOUND', 'This ABN is not on the Australian Business Register');
-    if (abn.status.toLowerCase() !== 'active') throw Errors.unprocessable('ABN_INACTIVE', `This ABN is ${abn.status.toLowerCase()}`);
-
     // Documents: upload first (private), then insert rows in one transaction.
     if (!files.idDocument?.length) throw Errors.validation('ID_DOCUMENT_REQUIRED', 'Upload a photo ID (driver licence or passport)');
     const applicationId = uuidv7();
@@ -112,11 +98,6 @@ export class ProviderApplicationUseCases {
         state: input.state,
         postcode: input.postcode,
         bio: input.bio,
-        abn: abn.abn,
-        abnEntityName: abn.entityName,
-        abnStatus: abn.status,
-        abnGstRegistered: abn.gstRegistered,
-        abnLookupResponse: abn.raw,
         insuranceProvider: input.insurance?.provider,
         insurancePolicyNumber: input.insurance?.policyNumber,
         insuranceExpiresAt: input.insurance?.expiresAt,

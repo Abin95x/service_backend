@@ -1,25 +1,6 @@
 import { parsePhoneNumberFromString } from 'libphonenumber-js';
 
 // ---------------------------------------------------------------------------
-// ABN — 11 digits with the ATO weighted checksum
-// https://abr.business.gov.au/Help/AbnFormat
-// ---------------------------------------------------------------------------
-const ABN_WEIGHTS = [10, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19];
-
-export function normaliseAbn(input: string): string {
-  return input.replace(/\s+/g, '');
-}
-
-export function isValidAbn(input: string): boolean {
-  const abn = normaliseAbn(input);
-  if (!/^\d{11}$/.test(abn)) return false;
-  const digits = abn.split('').map(Number);
-  digits[0] -= 1;
-  const sum = digits.reduce((acc, d, i) => acc + d * ABN_WEIGHTS[i], 0);
-  return sum % 89 === 0;
-}
-
-// ---------------------------------------------------------------------------
 // Phone — any country. Recognised numbers ("04xx xxx xxx", "+91 98765 43210")
 // are stored as E.164; anything else with 7–15 digits is stored as typed digits.
 // ---------------------------------------------------------------------------

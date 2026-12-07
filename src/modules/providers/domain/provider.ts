@@ -29,11 +29,6 @@ export interface NewApplication {
   state: string;
   postcode: string;
   bio?: string | null;
-  abn: string;
-  abnEntityName: string;
-  abnStatus: string;
-  abnGstRegistered: boolean;
-  abnLookupResponse: unknown;
   insuranceProvider?: string | null;
   insurancePolicyNumber?: string | null;
   insuranceExpiresAt?: Date | null;
@@ -58,11 +53,6 @@ export interface ProviderApplication {
   state: string;
   postcode: string;
   bio: string | null;
-  abn: string;
-  abnEntityName: string | null;
-  abnStatus: string | null;
-  abnGstRegistered: boolean | null;
-  abnCheckedAt: Date | null;
   insuranceProvider: string | null;
   insurancePolicyNumber: string | null;
   insuranceExpiresAt: Date | null;
@@ -79,8 +69,6 @@ export interface ProviderProfile {
   userId: string;
   status: ProviderStatus;
   bio: string | null;
-  abn: string;
-  gstRegistered: boolean;
   approvedApplicationId: string;
   approvedAt: Date;
   categories: Array<{ id: string; name: string; slug: string }>;

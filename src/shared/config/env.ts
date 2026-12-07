@@ -61,7 +61,6 @@ export const envSchema = z.object({
 
   // External services
   GOOGLE_MAPS_API_KEY: z.string().min(1),
-  ABN_LOOKUP_GUID: z.string().min(1),
 
   // Retention
   ID_DOCUMENT_RETENTION_DAYS_REJECTED: z.coerce.number().int().nonnegative().default(30),

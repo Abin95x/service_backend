@@ -1,16 +1,4 @@
-import { approximateLocation, formatAud, isValidAbn, normalisePhone } from './value-objects';
-
-describe('ABN', () => {
-  it('accepts a valid ABN, with or without spaces', () => {
-    expect(isValidAbn('51824753556')).toBe(true);
-    expect(isValidAbn('51 824 753 556')).toBe(true);
-  });
-  it('rejects bad checksum and wrong length', () => {
-    expect(isValidAbn('51824753557')).toBe(false);
-    expect(isValidAbn('1234')).toBe(false);
-    expect(isValidAbn('abcdefghijk')).toBe(false);
-  });
-});
+import { approximateLocation, formatAud, normalisePhone } from './value-objects';
 
 describe('normalisePhone', () => {
   it('normalises recognised numbers to E.164', () => {

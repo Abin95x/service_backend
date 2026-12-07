@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AU_STATES } from '../../domain/enums';
-import { isValidAbn, normaliseAbn, POSTCODE_REGEX, normalisePhone } from '../../domain/value-objects';
+import { POSTCODE_REGEX, normalisePhone } from '../../domain/value-objects';
 
 /** Shared Zod building blocks for request DTOs. */
 
@@ -21,11 +21,6 @@ export const phone = z
     }
     return e164;
   });
-
-export const abn = z
-  .string()
-  .transform(normaliseAbn)
-  .refine(isValidAbn, 'Enter a valid 11-digit ABN');
 
 /** Dollars from the client become integer cents. */
 export const audCents = z.number().int().min(0).max(100_000_000);

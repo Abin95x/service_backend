@@ -10,7 +10,6 @@ export const CacheKeys = {
   unreadNotifications: (userId: string) => `notifications:unread:${userId}`,
   placeAutocomplete: (input: string) => `places:autocomplete:${hash(input.trim().toLowerCase().replace(/\s+/g, ' '))}`,
   placeDetails: (placeId: string) => `places:details:${hash(placeId)}`,
-  abn: (abn: string) => `abn:${abn}`,
 };
 
 /** How long each kind of entry lives, in seconds. Writes also clear entries, so these are upper bounds. */
@@ -21,8 +20,6 @@ export const CacheTtl = {
   unreadNotifications: 300,
   // Google's terms limit how long Places results may be stored; keep this short.
   places: 3_600,
-  abnFound: 12 * 3_600,
-  abnNotFound: 3_600,
 };
 
 const hash = (s: string) => createHash('sha256').update(s).digest('base64url').slice(0, 32);
