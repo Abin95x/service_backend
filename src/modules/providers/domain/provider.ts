@@ -1,3 +1,4 @@
+import type { RatingSummary } from '../../reviews/domain/review';
 import type {
   ApplicationDocumentType,
   AustralianState,
@@ -72,6 +73,7 @@ export interface ProviderProfile {
   approvedApplicationId: string;
   approvedAt: Date;
   categories: Array<{ id: string; name: string; slug: string }>;
+  rating: RatingSummary;
 }
 
 export abstract class ProviderApplicationRepository {

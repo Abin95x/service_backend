@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { type Point, haversineKm } from '../../../shared/domain/geo';
 import { formatAud } from '../../../shared/domain/value-objects';
 import { UserPresenter } from '../../users/presentation/user.presenter';
 import { ObjectStorage } from '../../storage/application/object-storage.port';
@@ -17,7 +18,8 @@ export class JobPresenter {
       : { cents: j.budgetCents, currency: 'AUD' as const, includesGst: j.budgetIncludesGst, display: formatAud(j.budgetCents, j.budgetIncludesGst) };
   }
 
-  summary(j: JobSummary) {
+  /** `from`: the searcher's position; adds `distanceKm` to the job's approximate point. */
+  summary(j: JobSummary, from?: Point) {
     return {
       id: j.id,
       title: j.title,
@@ -29,6 +31,8 @@ export class JobPresenter {
       images: j.images.map((i) => ({ id: i.id, url: this.storage.publicUrl(i.storageKey), width: i.width, height: i.height })),
       owner: this.users.public(j.owner),
       pendingRequestCount: j.requestCount,
+      expiresAt: j.expiresAt,
+      ...(from ? { distanceKm: Math.round(haversineKm(from, { lat: j.approxLat, lng: j.approxLng }) * 10) / 10 } : {}),
       createdAt: j.createdAt,
       updatedAt: j.updatedAt,
     };
@@ -61,6 +65,7 @@ export class JobPresenter {
         categories: r.provider.categories,
         completedJobs: r.provider.completedJobs,
         memberSince: r.provider.memberSince,
+        rating: r.provider.rating,
       },
     };
   }

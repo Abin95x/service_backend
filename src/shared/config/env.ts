@@ -65,6 +65,11 @@ export const envSchema = z.object({
   // Retention
   ID_DOCUMENT_RETENTION_DAYS_REJECTED: z.coerce.number().int().nonnegative().default(30),
 
+  // Jobs and reviews
+  JOB_EXPIRY_DAYS: z.coerce.number().int().min(1).max(365).default(30), // OPEN jobs expire this long after posting/reopening
+  JOB_EXPIRY_WARNING_DAYS: z.coerce.number().int().min(0).max(30).default(3), // owner is warned this long before expiry
+  REVIEW_WINDOW_DAYS: z.coerce.number().int().min(1).max(365).default(30), // days after completion the owner can review
+
   // Cache and rate limits. Unset = caching off and in-memory rate limits (fine for one dev server).
   REDIS_URL: optionalString,
 

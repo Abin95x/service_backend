@@ -1,12 +1,14 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { RealtimePublisher } from '../../../shared/application/realtime.port';
 import { UnitOfWork } from '../../../shared/application/unit-of-work';
+import { APP_CONFIG, type AppConfig } from '../../../shared/config/app-config';
 import type { AustralianState, JobStatus } from '../../../shared/domain/enums';
 import { Errors } from '../../../shared/domain/errors';
 import { approximateLocation } from '../../../shared/domain/value-objects';
 import { CategoryRepository } from '../../categories/domain/category';
 import { ChatRepository } from '../../chat/domain/chat';
 import { NotificationService } from '../../notifications/application/notification.service';
+import { PaymentUseCases } from '../../payments/application/payment.use-cases';
 import { BlockRepository } from '../../safety/domain/safety';
 import { ObjectStorage } from '../../storage/application/object-storage.port';
 import { StorageKeys } from '../../storage/application/storage-keys';
@@ -29,6 +31,7 @@ export interface BrowseInput {
   suburb?: string;
   postcode?: string;
   q?: string;
+  near?: { lat: number; lng: number; radiusKm: number };
   cursor?: string;
   limit: number;
 }
@@ -48,6 +51,8 @@ export class JobUseCases {
     private readonly notifications: NotificationService,
     private readonly realtime: RealtimePublisher,
     private readonly uow: UnitOfWork,
+    private readonly payments: PaymentUseCases,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
   private async assertCategory(categoryId: string) {
@@ -71,6 +76,7 @@ export class JobUseCases {
       postcode: input.location.postcode,
       approxLat: approx.lat,
       approxLng: approx.lng,
+      expiresAt: JobRules.expiryFrom(new Date(), this.config.JOB_EXPIRY_DAYS),
       location: input.location,
     });
   }
@@ -173,6 +179,7 @@ export class JobUseCases {
       });
       if (!ok) throw Errors.conflict('JOB_NOT_CANCELLABLE', 'This job can no longer be cancelled');
       const rejected = await this.requests.autoRejectPending(jobId);
+      await this.payments.cancelPendingForJob(jobId); // a PAID payment is kept
       const room = await this.chats.findRoomByJob(jobId);
       let systemMessage = null;
       if (room && (await this.chats.closeIfOpen(room.id, null))) {
@@ -189,6 +196,76 @@ export class JobUseCases {
       recipients.map((userId) => ({ userId, type: 'JOB_CANCELLED' as const, title: 'Job cancelled', body, data: { jobId } })),
     );
     return this.get(jobId);
+  }
+
+  /** Owner puts an expired job back on the board for another JOB_EXPIRY_DAYS. */
+  async reopen(userId: string, jobId: string) {
+    const job = await this.get(jobId);
+    JobRules.assertReopenable(job, userId);
+    const ok = await this.jobs.transition(jobId, ['EXPIRED'], {
+      status: 'OPEN',
+      expiresAt: JobRules.expiryFrom(new Date(), this.config.JOB_EXPIRY_DAYS),
+      expiryWarnedAt: null,
+    });
+    if (!ok) throw Errors.conflict('JOB_NOT_EXPIRED', 'Only expired jobs can be reopened');
+    return this.get(jobId);
+  }
+
+  /** Expiry sweep: warns owners whose OPEN jobs expire within JOB_EXPIRY_WARNING_DAYS. Returns how many were warned. */
+  async warnExpiring(batch = 100) {
+    const now = new Date();
+    const before = JobRules.expiryFrom(now, this.config.JOB_EXPIRY_WARNING_DAYS);
+    let warned = 0;
+    for (;;) {
+      const jobs = await this.jobs.findToWarn(now, before, batch);
+      for (const job of jobs) {
+        if (!(await this.jobs.markWarned(job.id))) continue;
+        warned++;
+        await this.notifications.notify({
+          userId: job.ownerId,
+          type: 'JOB_EXPIRING_SOON',
+          title: 'Job expiring soon',
+          body: `"${job.title}" will expire soon. Reopen it after it expires if you still need someone.`,
+          data: { jobId: job.id },
+        });
+      }
+      if (jobs.length < batch) return warned;
+    }
+  }
+
+  /** Expiry sweep: marks OPEN jobs past expiresAt as EXPIRED. Returns how many expired. */
+  async expireDue(batch = 100) {
+    let expired = 0;
+    for (;;) {
+      const jobs = await this.jobs.findExpired(new Date(), batch);
+      for (const job of jobs) if (await this.expire(job)) expired++;
+      if (jobs.length < batch) return expired;
+    }
+  }
+
+  private async expire(job: { id: string; ownerId: string; title: string }) {
+    const rejected = await this.uow.run(async () => {
+      const ok = await this.jobs.transition(job.id, ['OPEN'], { status: 'EXPIRED' });
+      return ok ? this.requests.autoRejectPending(job.id) : null;
+    });
+    if (rejected === null) return false;
+    await this.notifications.notifyMany([
+      {
+        userId: job.ownerId,
+        type: 'JOB_EXPIRED' as const,
+        title: 'Job expired',
+        body: `"${job.title}" expired with nobody assigned. You can reopen it from your jobs.`,
+        data: { jobId: job.id },
+      },
+      ...rejected.map((userId) => ({
+        userId,
+        type: 'JOB_EXPIRED' as const,
+        title: 'Job expired',
+        body: `"${job.title}" expired before the poster chose a provider.`,
+        data: { jobId: job.id },
+      })),
+    ]);
+    return true;
   }
 
   /** Either party marks the job done. Payment is arranged offline. */

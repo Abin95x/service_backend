@@ -3,6 +3,7 @@ import { Prisma } from '../../../generated/prisma/client';
 import { CacheKeys } from '../../../shared/infrastructure/cache/cache-keys';
 import { CacheService } from '../../../shared/infrastructure/cache/cache.service';
 import { PrismaService } from '../../../shared/infrastructure/prisma/prisma.service';
+import { ratingSummary } from '../../reviews/domain/review';
 import {
   NewApplication,
   ProviderApplication,
@@ -179,6 +180,7 @@ const toProfile = (p: ProfileRow): ProviderProfile => ({
   approvedApplicationId: p.approvedApplicationId,
   approvedAt: p.approvedAt,
   categories: p.categories.map((c) => c.category),
+  rating: ratingSummary(p.ratingSum, p.ratingCount),
 });
 
 @Injectable()

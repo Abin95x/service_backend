@@ -1,5 +1,6 @@
 import type { AustralianState, JobRequestStatus, JobStatus } from '../../../shared/domain/enums';
 import { Errors } from '../../../shared/domain/errors';
+import type { RatingSummary } from '../../reviews/domain/review';
 
 export interface JobLocation {
   streetLine1: string;
@@ -38,6 +39,8 @@ export interface Job {
   completedAt: Date | null;
   cancelledAt: Date | null;
   cancelReason: string | null;
+  expiresAt: Date;
+  expiryWarnedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -54,7 +57,7 @@ export interface JobDetail extends Job {
 export type JobSummary = Omit<JobDetail, 'location' | 'assignedProvider'>;
 
 // ---------------------------------------------------------------------------
-// Rules (status machine: OPEN → ASSIGNED → COMPLETED / CANCELLED)
+// Rules (status machine: OPEN → ASSIGNED → COMPLETED / CANCELLED; OPEN → EXPIRED → OPEN)
 // ---------------------------------------------------------------------------
 
 export const MAX_JOB_IMAGES = 10;
@@ -87,9 +90,24 @@ export const JobRules = {
     if (job.status !== 'ASSIGNED') throw Errors.conflict('JOB_NOT_ASSIGNED', 'Only assigned jobs can be marked completed');
   },
 
-  assertRequestable(job: Pick<Job, 'ownerId' | 'status'>, providerId: string) {
+  /** `expiresAt` is checked too, so a job past expiry is closed even before the hourly sweep marks it EXPIRED. */
+  assertRequestable(job: Pick<Job, 'ownerId' | 'status' | 'expiresAt'>, providerId: string, now = new Date()) {
     if (job.ownerId === providerId) throw Errors.validation('OWN_JOB', 'You cannot request your own job');
-    if (job.status !== 'OPEN') throw Errors.conflict('JOB_NOT_OPEN', 'This job is no longer taking requests');
+    if (job.status !== 'OPEN' || job.expiresAt <= now) throw Errors.conflict('JOB_NOT_OPEN', 'This job is no longer taking requests');
+  },
+
+  assertReopenable(job: Pick<Job, 'ownerId' | 'status'>, userId: string) {
+    JobRules.assertOwner(job, userId);
+    if (job.status !== 'EXPIRED') throw Errors.conflict('JOB_NOT_EXPIRED', 'Only expired jobs can be reopened');
+  },
+
+  /** A provider can send a new request after withdrawing, or after an auto-rejection (e.g. the job expired and was reopened). */
+  canReRequest(status: JobRequestStatus) {
+    return status === 'WITHDRAWN' || status === 'AUTO_REJECTED';
+  },
+
+  expiryFrom(from: Date, days: number) {
+    return new Date(from.getTime() + days * 86_400_000);
   },
 };
 
@@ -109,10 +127,17 @@ export interface NewJob {
   postcode: string;
   approxLat: number;
   approxLng: number;
+  expiresAt: Date;
   location: JobLocation;
 }
 
-export type JobUpdate = Partial<Omit<NewJob, 'ownerId' | 'location'>> & { location?: JobLocation };
+export type JobUpdate = Partial<Omit<NewJob, 'ownerId' | 'location' | 'expiresAt'>> & { location?: JobLocation };
+
+export type JobTransitionData = Partial<
+  Pick<Job, 'status' | 'assignedProviderId' | 'assignedAt' | 'completedAt' | 'cancelledAt' | 'cancelReason' | 'expiresAt' | 'expiryWarnedAt'>
+>;
+
+export type JobRef = Pick<Job, 'id' | 'ownerId' | 'title'>;
 
 export interface BrowseFilter {
   viewerId: string;
@@ -122,6 +147,8 @@ export interface BrowseFilter {
   suburb?: string;
   postcode?: string;
   q?: string;
+  /** Radius search around the provider's position, measured to the job's public approximate point. */
+  near?: { lat: number; lng: number; radiusKm: number };
   excludeOwnerIds: string[];
 }
 
@@ -133,7 +160,13 @@ export abstract class JobRepository {
   abstract listAssignedTo(providerId: string, status: JobStatus | undefined, cursor: string | undefined, limit: number): Promise<JobSummary[]>;
   abstract update(id: string, input: JobUpdate): Promise<JobDetail>;
   /** Conditional status change. Returns false if the job was not in one of `from`. */
-  abstract transition(id: string, from: JobStatus[], data: Partial<Pick<Job, 'status' | 'assignedProviderId' | 'assignedAt' | 'completedAt' | 'cancelledAt' | 'cancelReason'>>): Promise<boolean>;
+  abstract transition(id: string, from: JobStatus[], data: JobTransitionData): Promise<boolean>;
+  /** OPEN jobs expiring after `now` and at or before `before` whose owner hasn't been warned yet. */
+  abstract findToWarn(now: Date, before: Date, limit: number): Promise<JobRef[]>;
+  /** Sets expiryWarnedAt if still unset. Returns false if another run got there first. */
+  abstract markWarned(id: string): Promise<boolean>;
+  /** OPEN jobs whose expiresAt is at or before `now`. */
+  abstract findExpired(now: Date, limit: number): Promise<JobRef[]>;
   abstract addImages(jobId: string, images: Array<{ storageKey: string; width?: number; height?: number }>): Promise<void>;
   abstract countImages(jobId: string): Promise<number>;
   abstract findImage(jobId: string, imageId: string): Promise<{ id: string; storageKey: string } | null>;
@@ -156,6 +189,7 @@ export interface JobRequestWithProvider extends JobRequest {
     categories: string[];
     completedJobs: number;
     memberSince: Date;
+    rating: RatingSummary;
   };
 }
 

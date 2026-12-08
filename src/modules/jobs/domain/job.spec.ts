@@ -1,10 +1,13 @@
+import type { JobStatus } from '../../../shared/domain/enums';
 import { AppError } from '../../../shared/domain/errors';
 import { JobRules } from './job';
 
-const job = (over: Partial<{ ownerId: string; assignedProviderId: string | null; status: 'OPEN' | 'ASSIGNED' | 'COMPLETED' | 'CANCELLED' }> = {}) => ({
+const FUTURE = new Date(Date.now() + 86_400_000);
+const job = (over: Partial<{ ownerId: string; assignedProviderId: string | null; status: JobStatus; expiresAt: Date }> = {}) => ({
   ownerId: 'owner',
   assignedProviderId: null,
-  status: 'OPEN' as const,
+  status: 'OPEN' as JobStatus,
+  expiresAt: FUTURE,
   ...over,
 });
 
@@ -49,5 +52,27 @@ describe('JobRules', () => {
     expect(code(() => JobRules.assertRequestable(job(), 'owner'))).toBe('OWN_JOB');
     expect(code(() => JobRules.assertRequestable(job({ status: 'ASSIGNED' }), 'p'))).toBe('JOB_NOT_OPEN');
     expect(code(() => JobRules.assertRequestable(job(), 'p'))).toBeNull();
+  });
+
+  it('treats an OPEN job past its expiry as closed to requests, even before the sweep runs', () => {
+    expect(code(() => JobRules.assertRequestable(job({ expiresAt: new Date(Date.now() - 1000) }), 'p'))).toBe('JOB_NOT_OPEN');
+    expect(code(() => JobRules.assertRequestable(job({ expiresAt: FUTURE }), 'p'))).toBeNull();
+  });
+
+  it('lets only the owner reopen, and only an expired job', () => {
+    expect(code(() => JobRules.assertReopenable(job({ status: 'EXPIRED' }), 'owner'))).toBeNull();
+    expect(code(() => JobRules.assertReopenable(job({ status: 'OPEN' }), 'owner'))).toBe('JOB_NOT_EXPIRED');
+    expect(code(() => JobRules.assertReopenable(job({ status: 'EXPIRED' }), 'x'))).toBe('NOT_JOB_OWNER');
+  });
+
+  it('lets withdrawn and auto-rejected providers request again', () => {
+    expect(JobRules.canReRequest('WITHDRAWN')).toBe(true);
+    expect(JobRules.canReRequest('AUTO_REJECTED')).toBe(true);
+    expect(JobRules.canReRequest('REJECTED')).toBe(false);
+    expect(JobRules.canReRequest('PENDING')).toBe(false);
+  });
+
+  it('computes the expiry date from the configured number of days', () => {
+    expect(JobRules.expiryFrom(new Date('2026-01-01T00:00:00Z'), 30).toISOString()).toBe('2026-01-31T00:00:00.000Z');
   });
 });

@@ -1,5 +1,3 @@
-
-
 // =============================================================================
 // Service Marketplace (Australia) — database schema
 //
@@ -74,6 +72,7 @@ enum JobStatus {
   ASSIGNED
   COMPLETED
   CANCELLED
+  EXPIRED // OPEN for JOB_EXPIRY_DAYS with nobody assigned; the owner can reopen it
 }
 
 enum JobRequestStatus {
@@ -123,6 +122,22 @@ enum NotificationType {
   CHAT_CLOSED
   JOB_COMPLETED
   JOB_CANCELLED
+  JOB_EXPIRING_SOON
+  JOB_EXPIRED
+  REVIEW_RECEIVED
+  PAYMENT_UPDATED
+  PAYMENT_CONFIRMED
+}
+
+// Only MANUAL (settled offline) today. A gateway adds its own value, e.g. CARD.
+enum PaymentMethod {
+  MANUAL
+}
+
+enum PaymentStatus {
+  PENDING // amount recorded, not yet confirmed as received
+  PAID // confirmed by the provider (MANUAL) or by the gateway
+  CANCELLED // job cancelled before payment
 }
 
 enum DevicePlatform {
@@ -198,6 +213,10 @@ model User {
   reportsReceived      Report[]              @relation("ReportedUser")
   notifications        Notification[]
   deviceTokens         DeviceToken[]
+  reviewsWritten       ProviderReview[]      @relation("ReviewReviewer")
+  reviewsReceived      ProviderReview[]      @relation("ReviewProvider")
+  paymentsMade         JobPayment[]          @relation("PaymentPayer")
+  paymentsReceived     JobPayment[]          @relation("PaymentPayee")
 
   @@index([status])
   @@map("users")
@@ -402,6 +421,9 @@ model ProviderProfile {
   approvedAt            DateTime       @map("approved_at") @db.Timestamptz
   suspendedAt           DateTime?      @map("suspended_at") @db.Timestamptz
   suspendedReason       String?        @map("suspended_reason")
+  // Visible (not hidden) reviews only. Average = ratingSum / ratingCount.
+  ratingCount           Int            @default(0) @map("rating_count")
+  ratingSum             Int            @default(0) @map("rating_sum")
   isActive              Boolean        @default(true) @map("is_active") // false = soft-deleted
   createdAt             DateTime       @default(now()) @map("created_at") @db.Timestamptz
   updatedAt             DateTime       @updatedAt @map("updated_at") @db.Timestamptz
@@ -457,18 +479,22 @@ model Job {
   completedAt        DateTime? @map("completed_at") @db.Timestamptz
   cancelledAt        DateTime? @map("cancelled_at") @db.Timestamptz
   cancelReason       String?   @map("cancel_reason")
+  expiresAt          DateTime  @map("expires_at") @db.Timestamptz // OPEN jobs become EXPIRED after this
+  expiryWarnedAt     DateTime? @map("expiry_warned_at") @db.Timestamptz
   isActive           Boolean   @default(true) @map("is_active") // false = soft-deleted
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
-  owner            User         @relation("JobOwner", fields: [ownerId], references: [id], onDelete: Restrict)
-  assignedProvider User?        @relation("JobAssignedProvider", fields: [assignedProviderId], references: [id], onDelete: SetNull)
-  category         Category     @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  owner            User            @relation("JobOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  assignedProvider User?           @relation("JobAssignedProvider", fields: [assignedProviderId], references: [id], onDelete: SetNull)
+  category         Category        @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   location         JobLocation?
   images           JobImage[]
   requests         JobRequest[]
   chatRooms        ChatRoom[]
   reports          Report[]
+  review           ProviderReview?
+  payments         JobPayment[]
 
   @@index([ownerId, createdAt(sort: Desc)])
   @@index([assignedProviderId])
@@ -476,6 +502,8 @@ model Job {
   @@index([status, createdAt(sort: Desc)])
   @@index([state, suburb])
   @@index([postcode])
+  @@index([status, expiresAt])
+  @@index([approxLat, approxLng])
   @@map("jobs")
 }
 
@@ -642,6 +670,74 @@ model Report {
 }
 
 // -----------------------------------------------------------------------------
+// Reviews (the job owner rates the assigned provider once the job is completed)
+// -----------------------------------------------------------------------------
+
+// One per job. Not editable by users; admins can hide it. Raw SQL: CHECK rating 1–5, comment length.
+model ProviderReview {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  jobId        String    @unique @map("job_id") @db.Uuid
+  reviewerId   String?   @map("reviewer_id") @db.Uuid // job owner; kept (anonymised) after account deletion
+  providerId   String    @map("provider_id") @db.Uuid // users.id of the assigned provider
+  rating       Int       @db.SmallInt
+  comment      String?
+  hiddenAt     DateTime? @map("hidden_at") @db.Timestamptz
+  hiddenById   String?   @map("hidden_by_id") @db.Uuid
+  hiddenReason String?   @map("hidden_reason")
+  isActive     Boolean   @default(true) @map("is_active") // false = soft-deleted
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  job      Job    @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  reviewer User?  @relation("ReviewReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+  provider User   @relation("ReviewProvider", fields: [providerId], references: [id], onDelete: Cascade)
+  hiddenBy Admin? @relation(fields: [hiddenById], references: [id], onDelete: SetNull)
+
+  @@index([providerId, createdAt(sort: Desc)])
+  @@index([reviewerId])
+  @@index([hiddenById])
+  @@map("provider_reviews")
+}
+
+// -----------------------------------------------------------------------------
+// Payments (settled offline today; gateway columns reserved for later)
+// -----------------------------------------------------------------------------
+
+// Raw SQL: CHECK amount_cents > 0; partial unique (one non-CANCELLED payment per job);
+// partial unique gateway_reference.
+model JobPayment {
+  id               String        @id @default(uuid(7)) @db.Uuid
+  jobId            String        @map("job_id") @db.Uuid
+  payerId          String?       @map("payer_id") @db.Uuid // job owner
+  payeeId          String?       @map("payee_id") @db.Uuid // assigned provider
+  amountCents      Int           @map("amount_cents")
+  currency         String        @default("AUD") @db.Char(3)
+  includesGst      Boolean       @default(true) @map("includes_gst")
+  method           PaymentMethod @default(MANUAL)
+  status           PaymentStatus @default(PENDING)
+  note             String?
+  recordedById     String?       @map("recorded_by_id") @db.Uuid
+  confirmedById    String?       @map("confirmed_by_id") @db.Uuid
+  paidAt           DateTime?     @map("paid_at") @db.Timestamptz
+  // Future gateway
+  gateway          String? // e.g. "stripe"
+  gatewayReference String?       @map("gateway_reference")
+  gatewayData      Json?         @map("gateway_data")
+  isActive         Boolean       @default(true) @map("is_active") // false = soft-deleted
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+
+  job   Job   @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  payer User? @relation("PaymentPayer", fields: [payerId], references: [id], onDelete: SetNull)
+  payee User? @relation("PaymentPayee", fields: [payeeId], references: [id], onDelete: SetNull)
+
+  @@index([jobId])
+  @@index([payerId])
+  @@index([payeeId])
+  @@map("job_payments")
+}
+
+// -----------------------------------------------------------------------------
 // Notifications
 // -----------------------------------------------------------------------------
 
@@ -700,6 +796,7 @@ model Admin {
   auditLogs            AdminAuditLog[]
   reviewedApplications ProviderApplication[]
   resolvedReports      Report[]
+  hiddenReviews        ProviderReview[]
 
   @@map("admins")
 }

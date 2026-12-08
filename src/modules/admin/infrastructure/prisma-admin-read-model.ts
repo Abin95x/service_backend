@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client';
+import type { JobStatus } from '../../../shared/domain/enums';
 import { PrismaService } from '../../../shared/infrastructure/prisma/prisma.service';
 import { AdminReadModel } from '../application/admin-read-model.port';
 
@@ -16,17 +17,18 @@ export class PrismaAdminReadModel extends AdminReadModel {
   }
 
   async stats() {
-    const [users, providers, pendingApplications, openJobs, assignedJobs, completedJobs, openReports, openIncidents] = await Promise.all([
+    const [users, providers, pendingApplications, openJobs, assignedJobs, completedJobs, expiredJobs, openReports, openIncidents] = await Promise.all([
       this.db.user.count({ where: { status: { not: 'DELETED' } } }),
       this.db.providerProfile.count({ where: { status: 'ACTIVE', isActive: true } }),
       this.db.providerApplication.count({ where: { status: 'PENDING', isActive: true } }),
       this.db.job.count({ where: { status: 'OPEN' } }),
       this.db.job.count({ where: { status: 'ASSIGNED' } }),
       this.db.job.count({ where: { status: 'COMPLETED' } }),
+      this.db.job.count({ where: { status: 'EXPIRED' } }),
       this.db.report.count({ where: { status: { in: ['OPEN', 'IN_REVIEW'] } } }),
       this.db.securityIncident.count({ where: { status: { not: 'CLOSED' } } }),
     ]);
-    return { users, providers, pendingApplications, openJobs, assignedJobs, completedJobs, openReports, openIncidents };
+    return { users, providers, pendingApplications, openJobs, assignedJobs, completedJobs, expiredJobs, openReports, openIncidents };
   }
 
   async listUsers(f: { q?: string; status?: 'ACTIVE' | 'SUSPENDED' | 'DELETED'; isProvider?: boolean }, skip: number, take: number) {
@@ -119,7 +121,7 @@ export class PrismaAdminReadModel extends AdminReadModel {
     return { ...u, providerProfile: u.providerProfile?.isActive ? u.providerProfile : null };
   }
 
-  async listJobs(f: { q?: string; status?: 'OPEN' | 'ASSIGNED' | 'COMPLETED' | 'CANCELLED'; categoryId?: string; ownerId?: string }, skip: number, take: number) {
+  async listJobs(f: { q?: string; status?: JobStatus; categoryId?: string; ownerId?: string }, skip: number, take: number) {
     const where: Prisma.JobWhereInput = {
       ...(f.status ? { status: f.status } : {}),
       ...(f.categoryId ? { categoryId: f.categoryId } : {}),

@@ -19,7 +19,8 @@ export type UserStatus = 'ACTIVE' | 'SUSPENDED' | 'DELETED';
 export type ProviderApplicationStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 export type ProviderStatus = 'ACTIVE' | 'SUSPENDED';
 export type ApplicationDocumentType = 'ID_DOCUMENT' | 'LICENCE' | 'INSURANCE';
-export type JobStatus = 'OPEN' | 'ASSIGNED' | 'COMPLETED' | 'CANCELLED';
+export const JOB_STATUSES = ['OPEN', 'ASSIGNED', 'COMPLETED', 'CANCELLED', 'EXPIRED'] as const;
+export type JobStatus = (typeof JOB_STATUSES)[number];
 export type JobRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'AUTO_REJECTED' | 'WITHDRAWN';
 export type ChatRoomStatus = 'OPEN' | 'CLOSED';
 export type MessageType = 'TEXT' | 'IMAGE' | 'LOCATION' | 'SYSTEM';
@@ -44,7 +45,14 @@ export type NotificationType =
   | 'CHAT_MESSAGE'
   | 'CHAT_CLOSED'
   | 'JOB_COMPLETED'
-  | 'JOB_CANCELLED';
+  | 'JOB_CANCELLED'
+  | 'JOB_EXPIRING_SOON'
+  | 'JOB_EXPIRED'
+  | 'REVIEW_RECEIVED'
+  | 'PAYMENT_UPDATED'
+  | 'PAYMENT_CONFIRMED';
+export type PaymentMethod = 'MANUAL';
+export type PaymentStatus = 'PENDING' | 'PAID' | 'CANCELLED';
 export type DevicePlatform = 'IOS' | 'ANDROID';
 export const LEGAL_DOCUMENT_TYPES = ['TERMS_OF_SERVICE', 'PRIVACY_POLICY'] as const;
 export type LegalDocumentType = (typeof LEGAL_DOCUMENT_TYPES)[number];

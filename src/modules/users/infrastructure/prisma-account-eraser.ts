@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
+import { APP_CONFIG, type AppConfig } from '../../../shared/config/app-config';
 import { CacheKeys } from '../../../shared/infrastructure/cache/cache-keys';
 import { CacheService } from '../../../shared/infrastructure/cache/cache.service';
 import { PrismaService } from '../../../shared/infrastructure/prisma/prisma.service';
@@ -10,6 +11,7 @@ export class PrismaAccountEraser extends AccountEraser {
   constructor(
     private readonly prisma: PrismaService,
     private readonly cache: CacheService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {
     super();
   }
@@ -45,6 +47,7 @@ export class PrismaAccountEraser extends AccountEraser {
         where: { jobId: { in: ownJobIds }, status: 'PENDING' },
         data: { status: 'AUTO_REJECTED', decidedAt: now },
       });
+      await db.jobPayment.updateMany({ where: { jobId: { in: ownJobIds }, status: 'PENDING' }, data: { status: 'CANCELLED' } });
       await db.jobImage.updateMany({ where: { jobId: { in: ownJobIds }, isActive: true }, data: { isActive: false } });
       await db.jobLocation.updateMany({ where: { jobId: { in: ownJobIds }, isActive: true }, data: { isActive: false } });
     }
@@ -58,9 +61,12 @@ export class PrismaAccountEraser extends AccountEraser {
     if (assigned.length) {
       // Close the old room (kept for records) so a new provider's room can be opened on the reopened job.
       await db.chatRoom.updateMany({ where: { jobId: { in: assigned.map((j) => j.id) } }, data: { status: 'CLOSED', closedAt: now, closedById: userId } });
+      // The departed provider's unpaid amount no longer applies; a new provider records their own.
+      await db.jobPayment.updateMany({ where: { jobId: { in: assigned.map((j) => j.id) }, status: 'PENDING' }, data: { status: 'CANCELLED' } });
       await db.job.updateMany({
         where: { id: { in: assigned.map((j) => j.id) } },
-        data: { status: 'OPEN', assignedProviderId: null, assignedAt: null },
+        // A fresh expiry window, or a long-assigned job would expire on the next sweep.
+        data: { status: 'OPEN', assignedProviderId: null, assignedAt: null, expiresAt: new Date(now.getTime() + this.config.JOB_EXPIRY_DAYS * 86_400_000), expiryWarnedAt: null },
       });
     }
 

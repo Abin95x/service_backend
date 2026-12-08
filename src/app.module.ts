@@ -13,8 +13,10 @@ import { JobsModule } from './modules/jobs/jobs.module';
 import { LegalModule } from './modules/legal/legal.module';
 import { MaintenanceModule } from './modules/maintenance/maintenance.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
+import { PaymentsModule } from './modules/payments/payments.module';
 import { PlacesModule } from './modules/places/places.module';
 import { ProvidersModule } from './modules/providers/providers.module';
+import { ReviewsModule } from './modules/reviews/reviews.module';
 import { SafetyModule } from './modules/safety/safety.module';
 import { SecurityModule } from './modules/security/security.module';
 import { StorageModule } from './modules/storage/storage.module';
@@ -56,6 +58,8 @@ import { GlobalExceptionFilter } from './shared/presentation/http/http-exception
     UsersModule,
     ProvidersModule,
     ChatModule,
+    PaymentsModule,
+    ReviewsModule,
     JobsModule,
     PlacesModule,
     AdminModule,

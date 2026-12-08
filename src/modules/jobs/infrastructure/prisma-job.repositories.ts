@@ -1,14 +1,18 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client';
+import { EARTH_RADIUS_KM, boundingBox } from '../../../shared/domain/geo';
 import { PrismaService } from '../../../shared/infrastructure/prisma/prisma.service';
+import { ratingSummary } from '../../reviews/domain/review';
 import {
   BrowseFilter,
   JobDetail,
+  JobRef,
   JobRepository,
   JobRequest,
   JobRequestRepository,
   JobRequestWithProvider,
   JobSummary,
+  JobTransitionData,
   JobUpdate,
   NewJob,
 } from '../domain/job';
@@ -77,8 +81,13 @@ export class PrismaJobRepository extends JobRepository {
   }
 
   async browse(f: BrowseFilter, cursor: string | undefined, limit: number) {
+    const nearIds = f.near ? await this.idsWithinRadius(f.status, f.near) : undefined;
+    if (nearIds && nearIds.length === 0) return [];
     const where: Prisma.JobWhereInput = {
+      ...(nearIds ? { id: { in: nearIds } } : {}),
       status: f.status,
+      // A job past expiresAt is hidden even if the hourly sweep hasn't marked it EXPIRED yet.
+      ...(f.status === 'OPEN' ? { expiresAt: { gt: new Date() } } : {}),
       ownerId: { notIn: [f.viewerId, ...f.excludeOwnerIds] },
       owner: { status: 'ACTIVE' },
       ...(f.categoryId ? { categoryId: f.categoryId } : {}),
@@ -96,6 +105,26 @@ export class PrismaJobRepository extends JobRepository {
     };
     const rows = await this.prisma.db.job.findMany({ where, include: summaryInclude, ...page(cursor, limit) });
     return rows.map(toSummary);
+  }
+
+  /**
+   * Ids of jobs whose public approximate point is within the radius. Never uses the exact address
+   * (job_locations): a small radius over exact points could pinpoint someone's home.
+   * The bounding box uses the (approx_lat, approx_lng) index; haversine then trims the corners.
+   */
+  private async idsWithinRadius(status: BrowseFilter['status'], near: NonNullable<BrowseFilter['near']>): Promise<string[]> {
+    const b = boundingBox(near, near.radiusKm);
+    const rows = await this.prisma.db.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM jobs
+      WHERE status = ${status}::"JobStatus"
+        AND is_active
+        AND approx_lat BETWEEN ${b.minLat} AND ${b.maxLat}
+        AND approx_lng BETWEEN ${b.minLng} AND ${b.maxLng}
+        AND 2 * ${EARTH_RADIUS_KM} * asin(least(1, sqrt(
+              power(sin(radians(approx_lat - ${near.lat}) / 2), 2)
+              + cos(radians(${near.lat})) * cos(radians(approx_lat)) * power(sin(radians(approx_lng - ${near.lng}) / 2), 2)
+            ))) <= ${near.radiusKm}`;
+    return rows.map((r) => r.id);
   }
 
   async listByOwner(ownerId: string, status: JobDetail['status'] | undefined, cursor: string | undefined, limit: number) {
@@ -125,9 +154,33 @@ export class PrismaJobRepository extends JobRepository {
     return toDetail(j);
   }
 
-  async transition(id: string, from: JobDetail['status'][], data: Parameters<JobRepository['transition']>[2]) {
+  async transition(id: string, from: JobDetail['status'][], data: JobTransitionData) {
     const res = await this.prisma.db.job.updateMany({ where: { id, status: { in: from } }, data });
     return res.count === 1;
+  }
+
+  findToWarn(now: Date, before: Date, limit: number): Promise<JobRef[]> {
+    return this.prisma.db.job.findMany({
+      // Already-due jobs are skipped: they get the "expired" notice instead.
+      where: { status: 'OPEN', expiryWarnedAt: null, expiresAt: { gt: now, lte: before } },
+      orderBy: { expiresAt: 'asc' },
+      take: limit,
+      select: { id: true, ownerId: true, title: true },
+    });
+  }
+
+  async markWarned(id: string) {
+    const res = await this.prisma.db.job.updateMany({ where: { id, status: 'OPEN', expiryWarnedAt: null }, data: { expiryWarnedAt: new Date() } });
+    return res.count === 1;
+  }
+
+  findExpired(now: Date, limit: number): Promise<JobRef[]> {
+    return this.prisma.db.job.findMany({
+      where: { status: 'OPEN', expiresAt: { lte: now } },
+      orderBy: { expiresAt: 'asc' },
+      take: limit,
+      select: { id: true, ownerId: true, title: true },
+    });
   }
 
   async addImages(jobId: string, images: Array<{ storageKey: string; width?: number; height?: number }>) {
@@ -184,7 +237,7 @@ export class PrismaJobRequestRepository extends JobRequestRepository {
             photoKey: true,
             createdAt: true,
             providerProfile: {
-              select: { bio: true, isActive: true, categories: { where: { isActive: true }, select: { category: { select: { name: true } } } } },
+              select: { bio: true, isActive: true, ratingCount: true, ratingSum: true, categories: { where: { isActive: true }, select: { category: { select: { name: true } } } } },
             },
             _count: { select: { assignedJobs: { where: { status: 'COMPLETED' } } } },
           },
@@ -203,6 +256,7 @@ export class PrismaJobRequestRepository extends JobRequestRepository {
           categories: profile?.categories.map((c) => c.category.name) ?? [],
           completedJobs: provider._count.assignedJobs,
           memberSince: provider.createdAt,
+          rating: ratingSummary(profile?.ratingSum ?? 0, profile?.ratingCount ?? 0),
         },
       };
     });

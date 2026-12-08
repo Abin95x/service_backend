@@ -40,7 +40,7 @@ export class JobRequestUseCases {
         if ((err as { code?: string }).code === 'P2002') throw Errors.conflict('ALREADY_REQUESTED', 'You have already requested this job');
         throw err;
       }
-    } else if (existing.status === 'WITHDRAWN') {
+    } else if (JobRules.canReRequest(existing.status)) {
       request = await this.requests.reopen(existing.id, message);
     } else {
       throw Errors.conflict('ALREADY_REQUESTED', 'You have already requested this job');

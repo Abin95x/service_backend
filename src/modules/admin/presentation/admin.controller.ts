@@ -5,6 +5,7 @@ import { z } from 'zod';
 import {
   ADMIN_ROLES,
   INCIDENT_SEVERITIES,
+  JOB_STATUSES,
   INCIDENT_STATUSES,
   REPORT_REASONS,
   REPORT_STATUSES,
@@ -13,6 +14,8 @@ import { Errors } from '../../../shared/domain/errors';
 import { AdminOnly, CurrentAdmin, ReqMeta, type AdminPrincipal, type RequestMeta } from '../../../shared/presentation/http/auth.decorators';
 import { offsetQuerySchema } from '../../../shared/presentation/http/pagination';
 import { JobUseCases } from '../../jobs/application/job.use-cases';
+import { PaymentUseCases } from '../../payments/application/payment.use-cases';
+import { presentPayment } from '../../payments/presentation/payment.presenter';
 import { ObjectStorage } from '../../storage/application/object-storage.port';
 import { AdminReadModel } from '../application/admin-read-model.port';
 import { AdminAccountUseCases, AdminModerationUseCases, SecurityIncidentUseCases } from '../application/admin.use-cases';
@@ -28,7 +31,7 @@ class ListUsersDto extends createZodDto(
 class ListJobsDto extends createZodDto(
   offsetQuerySchema.extend({
     q: z.string().trim().max(100).optional(),
-    status: z.enum(['OPEN', 'ASSIGNED', 'COMPLETED', 'CANCELLED']).optional(),
+    status: z.enum(JOB_STATUSES).optional(),
     categoryId: z.uuid().optional(),
     ownerId: z.uuid().optional(),
   }),
@@ -83,6 +86,7 @@ export class AdminController {
     private readonly moderation: AdminModerationUseCases,
     private readonly jobs: JobUseCases,
     private readonly storage: ObjectStorage,
+    private readonly payments: PaymentUseCases,
   ) {}
 
   @Get('stats')
@@ -129,6 +133,7 @@ export class AdminController {
       ...job,
       images: job.images.map((i) => ({ id: i.id, url: this.storage.publicUrl(i.storageKey) })),
       ...extras,
+      payment: presentPayment(await this.payments.forJob(id)),
     };
   }
 

@@ -17,18 +17,22 @@ import { ApiBearerAuth, ApiBody, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { JOB_STATUSES } from '../../../shared/domain/enums';
 import { Errors } from '../../../shared/domain/errors';
 import { CurrentUser, ProviderOnly, UserOnly, type UserPrincipal } from '../../../shared/presentation/http/auth.decorators';
 import { cursorQuerySchema, toPage } from '../../../shared/presentation/http/pagination';
 import { audCents, latitude, longitude, postcode, region, suburb } from '../../../shared/presentation/http/schemas';
+import { PaymentUseCases } from '../../payments/application/payment.use-cases';
+import { presentPayment } from '../../payments/presentation/payment.presenter';
+import { ReviewUseCases } from '../../reviews/application/review.use-cases';
+import { presentReview } from '../../reviews/presentation/reviews.controller';
 import { MAX_IMAGE_BYTES } from '../../storage/application/upload-processor';
 import { UPLOAD_THROTTLE } from '../../users/presentation/me.controller';
 import { JobRequestUseCases } from '../application/job-request.use-cases';
 import { JobUseCases } from '../application/job.use-cases';
 import { MAX_JOB_IMAGES } from '../domain/job';
+import { browseJobsSchema } from './browse-jobs.schema';
 import { JobPresenter } from './job.presenter';
-
-const JOB_STATUSES = ['OPEN', 'ASSIGNED', 'COMPLETED', 'CANCELLED'] as const;
 
 const locationSchema = z.object({
   streetLine1: z.string().trim().min(3).max(200),
@@ -55,16 +59,7 @@ const jobSchema = z.object({
 class CreateJobDto extends createZodDto(jobSchema) {}
 class UpdateJobDto extends createZodDto(jobSchema.partial()) {}
 class CancelJobDto extends createZodDto(z.object({ reason: z.string().trim().max(500).nullish().transform((v) => v ?? null) })) {}
-class BrowseJobsDto extends createZodDto(
-  cursorQuerySchema.extend({
-    status: z.enum(JOB_STATUSES).default('OPEN'),
-    categoryId: z.uuid().optional(),
-    state: region.optional(),
-    suburb: z.string().trim().max(80).optional(),
-    postcode: postcode.optional(),
-    q: z.string().trim().min(2).max(100).optional(),
-  }),
-) {}
+class BrowseJobsDto extends createZodDto(browseJobsSchema) {}
 class MyJobsDto extends createZodDto(cursorQuerySchema.extend({ status: z.enum(JOB_STATUSES).optional() })) {}
 class RequestJobDto extends createZodDto(z.object({ message: z.string().trim().max(1000).nullish().transform((v) => v ?? null) })) {}
 class CursorDto extends createZodDto(cursorQuerySchema) {}
@@ -78,6 +73,8 @@ export class JobsController {
     private readonly jobs: JobUseCases,
     private readonly requests: JobRequestUseCases,
     private readonly presenter: JobPresenter,
+    private readonly payments: PaymentUseCases,
+    private readonly reviews: ReviewUseCases,
   ) {}
 
   // ----- Browse (verified providers) and view -----
@@ -87,12 +84,23 @@ export class JobsController {
   async browse(@CurrentUser() me: UserPrincipal, @Query() q: BrowseJobsDto) {
     const rows = await this.jobs.browse(me.userId, q);
     const page = toPage(rows, q.limit);
-    return { ...page, items: page.items.map((j) => this.presenter.summary(j)) };
+    return { ...page, items: page.items.map((j) => this.presenter.summary(j, q.near)) };
   }
 
   @Get('jobs/:id')
   async get(@CurrentUser() me: UserPrincipal, @Param('id', ParseUUIDPipe) id: string) {
-    return this.presenter.detail(await this.jobs.view(id, me.userId, me.isProvider));
+    const job = await this.jobs.view(id, me.userId, me.isProvider);
+    const isParty = job.ownerId === me.userId || job.assignedProviderId === me.userId;
+    // Payment is private to the owner and the assigned provider.
+    const payment = isParty ? presentPayment(await this.payments.forJob(id)) : null;
+    // The owner sees their review of the provider (or whether they can still leave one).
+    const ownerReview = job.ownerId === me.userId ? await this.reviews.forJobOwner(me.userId, id) : null;
+    return {
+      ...this.presenter.detail(job),
+      payment,
+      review: ownerReview?.review ? presentReview(ownerReview.review) : null,
+      canReview: ownerReview?.canReview ?? false,
+    };
   }
 
   // ----- Posting (user) -----
@@ -131,6 +139,11 @@ export class JobsController {
   @Post('jobs/:id/cancel')
   async cancel(@CurrentUser() me: UserPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body() body: CancelJobDto) {
     return this.presenter.detail(await this.jobs.cancel(me.userId, id, body.reason));
+  }
+
+  @Post('jobs/:id/reopen')
+  async reopen(@CurrentUser() me: UserPrincipal, @Param('id', ParseUUIDPipe) id: string) {
+    return this.presenter.detail(await this.jobs.reopen(me.userId, id));
   }
 
   @Post('jobs/:id/complete')
