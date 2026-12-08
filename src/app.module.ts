@@ -5,6 +5,7 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { ZodValidationPipe } from 'nestjs-zod';
 import { AdminModule } from './modules/admin/admin.module';
 import { AuditModule } from './modules/audit/audit.module';
+import { AccessTokenService } from './modules/auth/application/auth.ports';
 import { AuthModule } from './modules/auth/auth.module';
 import { CategoriesModule } from './modules/categories/categories.module';
 import { ChatModule } from './modules/chat/chat.module';
@@ -37,11 +38,22 @@ import { GlobalExceptionFilter } from './shared/presentation/http/http-exception
     ScheduleModule.forRoot(),
     // Default limit; auth, uploads and chat set tighter limits per route. Counters live in Redis when configured.
     ThrottlerModule.forRootAsync({
-      imports: [CacheModule],
-      inject: [CacheService],
-      useFactory: (cache: CacheService) => ({
+      imports: [CacheModule, AuthModule],
+      inject: [CacheService, AccessTokenService],
+      useFactory: (cache: CacheService, access: AccessTokenService) => ({
         throttlers: [{ name: 'default', ttl: 60_000, limit: 120 }],
         storage: new RedisThrottlerStorage(cache),
+        // Signed-in requests count per account, so people behind one shared mobile-carrier IP don't
+        // use up each other's limit, and one account can't escape its limit by changing IP.
+        // Everything else (sign-in, refresh, health) counts per IP.
+        getTracker: async (req: { headers?: Record<string, unknown>; ip?: string }) => {
+          const auth = req.headers?.authorization;
+          if (typeof auth === 'string' && auth.startsWith('Bearer ')) {
+            const claims = await access.verify(auth.slice(7));
+            if (claims) return `${claims.realm}:${claims.sub}`;
+          }
+          return req.ip ?? 'unknown';
+        },
       }),
     }),
     StorageModule,

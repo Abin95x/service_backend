@@ -108,6 +108,10 @@ export class JobUseCases {
     return this.jobs.listByOwner(ownerId, status, cursor, limit);
   }
 
+  ownerStats(ownerId: string) {
+    return this.jobs.ownerStats(ownerId);
+  }
+
   listAssigned(providerId: string, status: JobStatus | undefined, cursor: string | undefined, limit: number) {
     return this.jobs.listAssignedTo(providerId, status, cursor, limit);
   }

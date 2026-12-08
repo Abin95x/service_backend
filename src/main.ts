@@ -28,6 +28,13 @@ async function bootstrap() {
   app.setGlobalPrefix('api/v1', { exclude: ['health'] });
   app.enableShutdownHooks();
 
+  if (env.API_DOCS_ENABLED) setupDocs(app);
+
+  await app.listen(env.PORT);
+  logger.log(`API listening on :${env.PORT}${env.API_DOCS_ENABLED ? ' (docs at /docs)' : ''}`);
+}
+
+function setupDocs(app: NestExpressApplication) {
   const swagger = new DocumentBuilder()
     .setTitle('Service Marketplace API')
     .setDescription(
@@ -38,9 +45,6 @@ async function bootstrap() {
     .addBearerAuth()
     .build();
   SwaggerModule.setup('docs', app, cleanupOpenApiDoc(SwaggerModule.createDocument(app, swagger)));
-
-  await app.listen(env.PORT);
-  logger.log(`API listening on :${env.PORT} (docs at /docs)`);
 }
 
 bootstrap().catch((err) => {

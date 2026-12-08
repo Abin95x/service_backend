@@ -30,28 +30,38 @@ export class PrismaChatRepository extends ChatRepository {
         job: { select: { id: true, title: true, status: true } },
         owner: { select: { id: true, name: true, photoKey: true } },
         provider: { select: { id: true, name: true, photoKey: true } },
-        messages: { orderBy: { id: 'desc' }, take: 1 },
       },
     });
-    return Promise.all(
-      rooms.map(async ({ job, owner, provider, messages, ...room }) => {
-        const lastRead = room.ownerId === userId ? room.ownerLastReadAt : room.providerLastReadAt;
-        const unreadCount = await this.prisma.db.message.count({
-          where: {
-            roomId: room.id,
-            NOT: { senderId: userId },
-            ...(lastRead ? { createdAt: { gt: lastRead } } : {}),
-          },
-        });
-        return {
-          room,
-          job,
-          counterpart: counterpartOf(room, userId) === owner.id ? owner : provider,
-          lastMessage: messages[0] ?? null,
-          unreadCount,
-        };
-      }),
-    );
+    if (rooms.length === 0) return [];
+
+    // Unread count and newest message id for every room in one query, instead of a query per room.
+    // Unread = messages from the other person after my last read; system messages (no sender) don't count.
+    const stats = await this.prisma.db.$queryRaw<Array<{ room_id: string; unread: number; last_id: string | null }>>`
+      SELECT r.id AS room_id,
+        (SELECT count(*)::int FROM messages m
+          WHERE m.room_id = r.id
+            AND m.sender_id <> ${userId}::uuid
+            AND m.created_at > COALESCE(
+              CASE WHEN r.owner_id = ${userId}::uuid THEN r.owner_last_read_at ELSE r.provider_last_read_at END,
+              '-infinity'::timestamptz)) AS unread,
+        (SELECT m.id FROM messages m WHERE m.room_id = r.id ORDER BY m.id DESC LIMIT 1) AS last_id
+      FROM chat_rooms r
+      WHERE r.id = ANY(${rooms.map((r) => r.id)}::uuid[])`;
+    const byRoom = new Map(stats.map((s) => [s.room_id, s]));
+    const lastIds = stats.flatMap((s) => (s.last_id ? [s.last_id] : []));
+    const lastMessages = lastIds.length ? await this.prisma.db.message.findMany({ where: { id: { in: lastIds } } }) : [];
+    const messageById = new Map(lastMessages.map((m) => [m.id, m]));
+
+    return rooms.map(({ job, owner, provider, ...room }) => {
+      const s = byRoom.get(room.id);
+      return {
+        room,
+        job,
+        counterpart: counterpartOf(room, userId) === owner.id ? owner : provider,
+        lastMessage: (s?.last_id && messageById.get(s.last_id)) || null,
+        unreadCount: s?.unread ?? 0,
+      };
+    });
   }
 
   async createMessage(input: NewMessage): Promise<Message> {

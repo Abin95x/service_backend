@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { InjectThrottlerStorage, ThrottlerStorage } from '@nestjs/throttler';
 import {
   ConnectedSocket,
   MessageBody,
@@ -18,6 +19,9 @@ import { toSendInput, wsRoomSchema, wsSendSchema } from './chat.schemas';
 type AuthedSocket = Socket & { data: { userId: string } };
 
 type Ack<T> = { ok: true; data: T } | { ok: false; error: { code: string; message: string } };
+
+/** Messages per user per minute, across all of their connections and servers (same as the HTTP send route). */
+const SEND_LIMIT_PER_MINUTE = 60;
 
 /** Token bucket per socket: 20 events, refilling 2 per second. */
 class RateLimiter {
@@ -51,6 +55,7 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection {
     private readonly principals: PrincipalResolver,
     private readonly chat: ChatUseCases,
     private readonly publisher: SocketIoRealtimePublisher,
+    @InjectThrottlerStorage() private readonly throttle: ThrottlerStorage,
   ) {}
 
   afterInit(ns: Namespace) {
@@ -75,6 +80,9 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection {
   @SubscribeMessage('message:send')
   onSend(@ConnectedSocket() socket: AuthedSocket, @MessageBody() body: unknown) {
     return this.handle(socket, wsSendSchema, body, async (p) => {
+      // The per-socket bucket alone can be multiplied by opening more sockets; this limit is per account.
+      const { isBlocked } = await this.throttle.increment(`ws-send:${socket.data.userId}`, 60_000, SEND_LIMIT_PER_MINUTE, 60_000, 'ws');
+      if (isBlocked) throw new AppError('RATE_LIMITED', 'RATE_LIMITED', 'You’re sending messages too quickly. Try again in a minute.');
       const message = await this.chat.send(socket.data.userId, p.roomId, toSendInput(p.message));
       return { clientId: p.clientId, message };
     });

@@ -58,6 +58,11 @@ export const envSchema = z.object({
     .enum(['true', 'false'])
     .default('false')
     .transform((v) => v === 'true'),
+  // Swagger UI at /docs. Defaults to on locally and off on a hosted server (it maps the whole API for attackers).
+  API_DOCS_ENABLED: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v === 'true')),
 
   // External services
   GOOGLE_MAPS_API_KEY: z.string().min(1),
@@ -91,8 +96,19 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     // Fail fast: the app must not start with missing or invalid config.
     throw new Error(`Invalid environment configuration:\n${lines.join('\n')}`);
   }
-  if (result.data.DEV_FAKE_GOOGLE_LOGIN && result.data.NODE_ENV === 'production') {
+  const env = result.data;
+  if (env.DEV_FAKE_GOOGLE_LOGIN && env.NODE_ENV === 'production') {
     throw new Error('Invalid environment configuration:\n  - DEV_FAKE_GOOGLE_LOGIN must not be enabled in production');
   }
-  return result.data;
+  // NODE_ENV defaults to development, so a hosted server where it was never set must not be trusted
+  // to be a dev machine. Render sets RENDER=true on every service.
+  const hosted = env.NODE_ENV === 'production' || Boolean(source.RENDER);
+  if (env.DEV_FAKE_GOOGLE_LOGIN && hosted) {
+    // Fake Google tokens let anyone sign in as any email. Refuse them rather than take the server down.
+    // eslint-disable-next-line no-console
+    console.error('SECURITY: DEV_FAKE_GOOGLE_LOGIN is ignored on a hosted server. Remove it from this environment and set NODE_ENV=production.');
+    env.DEV_FAKE_GOOGLE_LOGIN = false;
+  }
+  env.API_DOCS_ENABLED ??= !hosted;
+  return env;
 }

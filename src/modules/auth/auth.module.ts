@@ -34,6 +34,6 @@ import { AuthGuard } from './presentation/auth.guard';
     { provide: PasswordHasher, useClass: Argon2PasswordHasher },
     { provide: APP_GUARD, useClass: AuthGuard },
   ],
-  exports: [SessionTokens, PrincipalResolver, PasswordHasher, SessionStore],
+  exports: [SessionTokens, PrincipalResolver, PasswordHasher, SessionStore, AccessTokenService],
 })
 export class AuthModule {}

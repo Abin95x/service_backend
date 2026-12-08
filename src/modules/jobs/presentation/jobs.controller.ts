@@ -151,6 +151,12 @@ export class JobsController {
     return this.presenter.detail(await this.jobs.complete(me.userId, id));
   }
 
+  /** Dashboard counts for the owner's jobs, so the app never has to load every job to count them. */
+  @Get('me/jobs/stats')
+  myJobStats(@CurrentUser() me: UserPrincipal) {
+    return this.jobs.ownerStats(me.userId);
+  }
+
   @Get('me/jobs')
   async mine(@CurrentUser() me: UserPrincipal, @Query() q: MyJobsDto) {
     const page = toPage(await this.jobs.listMine(me.userId, q.status, q.cursor, q.limit), q.limit);

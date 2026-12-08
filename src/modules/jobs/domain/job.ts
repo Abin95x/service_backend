@@ -139,6 +139,14 @@ export type JobTransitionData = Partial<
 
 export type JobRef = Pick<Job, 'id' | 'ownerId' | 'title'>;
 
+/** Counts for the owner's dashboard. */
+export interface OwnerJobStats {
+  total: number;
+  byStatus: Record<JobStatus, number>;
+  /** Pending requests across all of the owner's jobs. */
+  pendingRequests: number;
+}
+
 export interface BrowseFilter {
   viewerId: string;
   status: JobStatus;
@@ -158,6 +166,7 @@ export abstract class JobRepository {
   abstract browse(filter: BrowseFilter, cursor: string | undefined, limit: number): Promise<JobSummary[]>;
   abstract listByOwner(ownerId: string, status: JobStatus | undefined, cursor: string | undefined, limit: number): Promise<JobSummary[]>;
   abstract listAssignedTo(providerId: string, status: JobStatus | undefined, cursor: string | undefined, limit: number): Promise<JobSummary[]>;
+  abstract ownerStats(ownerId: string): Promise<OwnerJobStats>;
   abstract update(id: string, input: JobUpdate): Promise<JobDetail>;
   /** Conditional status change. Returns false if the job was not in one of `from`. */
   abstract transition(id: string, from: JobStatus[], data: JobTransitionData): Promise<boolean>;

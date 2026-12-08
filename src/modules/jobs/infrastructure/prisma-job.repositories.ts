@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client';
+import { JOB_STATUSES, type JobStatus } from '../../../shared/domain/enums';
 import { EARTH_RADIUS_KM, boundingBox } from '../../../shared/domain/geo';
 import { PrismaService } from '../../../shared/infrastructure/prisma/prisma.service';
 import { ratingSummary } from '../../reviews/domain/review';
@@ -15,6 +16,7 @@ import {
   JobTransitionData,
   JobUpdate,
   NewJob,
+  OwnerJobStats,
 } from '../domain/job';
 
 const person = { select: { id: true, name: true, photoKey: true } } as const;
@@ -55,6 +57,9 @@ const toDetail = ({ _count, location, ...j }: DetailRow): JobDetail => ({
     : null,
 });
 
+/** Escapes LIKE wildcards so user text matches literally. */
+const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+
 const page = (cursor: string | undefined, limit: number) => ({
   orderBy: { id: 'desc' as const },
   take: limit + 1,
@@ -81,10 +86,14 @@ export class PrismaJobRepository extends JobRepository {
   }
 
   async browse(f: BrowseFilter, cursor: string | undefined, limit: number) {
-    const nearIds = f.near ? await this.idsWithinRadius(f.status, f.near) : undefined;
-    if (nearIds && nearIds.length === 0) return [];
+    if (f.near) {
+      // One page of ids, filtered and ordered in SQL; then load just those rows.
+      const ids = await this.pageIdsWithinRadius({ ...f, near: f.near }, cursor, limit);
+      if (ids.length === 0) return [];
+      const rows = await this.prisma.db.job.findMany({ where: { id: { in: ids } }, include: summaryInclude, orderBy: { id: 'desc' } });
+      return rows.map(toSummary);
+    }
     const where: Prisma.JobWhereInput = {
-      ...(nearIds ? { id: { in: nearIds } } : {}),
       status: f.status,
       // A job past expiresAt is hidden even if the hourly sweep hasn't marked it EXPIRED yet.
       ...(f.status === 'OPEN' ? { expiresAt: { gt: new Date() } } : {}),
@@ -108,23 +117,64 @@ export class PrismaJobRepository extends JobRepository {
   }
 
   /**
-   * Ids of jobs whose public approximate point is within the radius. Never uses the exact address
-   * (job_locations): a small radius over exact points could pinpoint someone's home.
-   * The bounding box uses the (approx_lat, approx_lng) index; haversine then trims the corners.
+   * One page (limit + 1) of ids for a radius search, newest first, with every browse filter applied
+   * in SQL. Only a page ever leaves the database, however many jobs are in range.
+   *
+   * Distance is to the job's public approximate point, never the exact address (job_locations): a
+   * small radius over exact points could pinpoint someone's home. The bounding box uses the
+   * (approx_lat, approx_lng) index; haversine then trims the corners.
+   * Keep the filters in step with the Prisma `where` in browse().
    */
-  private async idsWithinRadius(status: BrowseFilter['status'], near: NonNullable<BrowseFilter['near']>): Promise<string[]> {
+  private async pageIdsWithinRadius(
+    f: BrowseFilter & { near: NonNullable<BrowseFilter['near']> },
+    cursor: string | undefined,
+    limit: number,
+  ): Promise<string[]> {
+    const { near } = f;
     const b = boundingBox(near, near.radiusKm);
+    const conds: Prisma.Sql[] = [
+      Prisma.sql`j.status = ${f.status}::"JobStatus"`,
+      Prisma.sql`j.is_active`,
+      Prisma.sql`u.status = 'ACTIVE'`,
+      Prisma.sql`j.owner_id <> ALL(${[f.viewerId, ...f.excludeOwnerIds]}::uuid[])`,
+      Prisma.sql`j.approx_lat BETWEEN ${b.minLat} AND ${b.maxLat}`,
+      Prisma.sql`j.approx_lng BETWEEN ${b.minLng} AND ${b.maxLng}`,
+      Prisma.sql`2 * ${EARTH_RADIUS_KM} * asin(least(1, sqrt(
+        power(sin(radians(j.approx_lat - ${near.lat}) / 2), 2)
+        + cos(radians(${near.lat})) * cos(radians(j.approx_lat)) * power(sin(radians(j.approx_lng - ${near.lng}) / 2), 2)
+      ))) <= ${near.radiusKm}`,
+    ];
+    // A job past expiresAt is hidden even if the hourly sweep hasn't marked it EXPIRED yet.
+    if (f.status === 'OPEN') conds.push(Prisma.sql`j.expires_at > now()`);
+    if (f.categoryId) conds.push(Prisma.sql`j.category_id = ${f.categoryId}::uuid`);
+    if (f.state) conds.push(Prisma.sql`lower(j.state) = lower(${f.state})`);
+    if (f.suburb) conds.push(Prisma.sql`lower(j.suburb) = lower(${f.suburb})`);
+    if (f.postcode) conds.push(Prisma.sql`j.postcode = ${f.postcode}`);
+    if (f.q) {
+      const like = `%${escapeLike(f.q)}%`;
+      conds.push(Prisma.sql`(j.title ILIKE ${like} OR j.description ILIKE ${like})`);
+    }
+    // Ids are UUIDv7 (time-ordered), so "older than the cursor" is a plain comparison.
+    if (cursor) conds.push(Prisma.sql`j.id < ${cursor}::uuid`);
+
     const rows = await this.prisma.db.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM jobs
-      WHERE status = ${status}::"JobStatus"
-        AND is_active
-        AND approx_lat BETWEEN ${b.minLat} AND ${b.maxLat}
-        AND approx_lng BETWEEN ${b.minLng} AND ${b.maxLng}
-        AND 2 * ${EARTH_RADIUS_KM} * asin(least(1, sqrt(
-              power(sin(radians(approx_lat - ${near.lat}) / 2), 2)
-              + cos(radians(${near.lat})) * cos(radians(approx_lat)) * power(sin(radians(approx_lng - ${near.lng}) / 2), 2)
-            ))) <= ${near.radiusKm}`;
+      SELECT j.id FROM jobs j
+      JOIN users u ON u.id = j.owner_id
+      WHERE ${Prisma.join(conds, ' AND ')}
+      ORDER BY j.id DESC
+      LIMIT ${limit + 1}`;
     return rows.map((r) => r.id);
+  }
+
+  async ownerStats(ownerId: string): Promise<OwnerJobStats> {
+    const [groups, pendingRequests] = await Promise.all([
+      this.prisma.db.job.groupBy({ by: ['status'], where: { ownerId }, _count: { _all: true } }),
+      this.prisma.db.jobRequest.count({ where: { status: 'PENDING', job: { ownerId } } }),
+    ]);
+    const byStatus = Object.fromEntries(JOB_STATUSES.map((s) => [s, 0])) as Record<JobStatus, number>;
+    for (const g of groups) byStatus[g.status] = g._count._all;
+    const total = groups.reduce((n, g) => n + g._count._all, 0);
+    return { total, byStatus, pendingRequests };
   }
 
   async listByOwner(ownerId: string, status: JobDetail['status'] | undefined, cursor: string | undefined, limit: number) {
@@ -227,7 +277,8 @@ export class PrismaJobRequestRepository extends JobRequestRepository {
 
   async listForJob(jobId: string): Promise<JobRequestWithProvider[]> {
     const rows = await this.prisma.db.jobRequest.findMany({
-      where: { jobId },
+      // Withdrawn requests are of no use to the owner.
+      where: { jobId, status: { not: 'WITHDRAWN' } },
       orderBy: { createdAt: 'asc' },
       include: {
         provider: {
