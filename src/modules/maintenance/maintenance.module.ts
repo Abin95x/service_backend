@@ -1,4 +1,4 @@
-import { Controller, Get, Injectable, Logger, Module } from '@nestjs/common';
+import { Controller, Get, Injectable, Logger, Module, ServiceUnavailableException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { SkipThrottle } from '@nestjs/throttler';
 import { ApiTags } from '@nestjs/swagger';
@@ -36,8 +36,14 @@ export class HealthController {
   @SkipThrottle()
   @Get()
   async health() {
-    await this.prisma.client.$queryRaw`SELECT 1`;
-    return { status: 'ok', time: new Date().toISOString() };
+    // One ping checks the API and the DB; the mobile app calls this every 10 min while open.
+    const started = Date.now();
+    try {
+      await this.prisma.client.$queryRaw`SELECT 1`;
+    } catch {
+      throw new ServiceUnavailableException({ status: 'error', db: 'down', time: new Date().toISOString() });
+    }
+    return { status: 'ok', db: 'ok', dbMs: Date.now() - started, time: new Date().toISOString() };
   }
 }
 
