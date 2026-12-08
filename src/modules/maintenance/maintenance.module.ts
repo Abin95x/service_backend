@@ -2,6 +2,7 @@ import { Controller, Get, Injectable, Logger, Module, ServiceUnavailableExceptio
 import { Cron } from '@nestjs/schedule';
 import { SkipThrottle } from '@nestjs/throttler';
 import { ApiTags } from '@nestjs/swagger';
+import { CacheService } from '../../shared/infrastructure/cache/cache.service';
 import { PrismaService } from '../../shared/infrastructure/prisma/prisma.service';
 import { Public } from '../../shared/presentation/http/auth.decorators';
 import { AuthModule } from '../auth/auth.module';
@@ -30,20 +31,25 @@ export class RetentionTasks {
 @ApiTags('Health')
 @Controller('health')
 export class HealthController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cache: CacheService,
+  ) {}
 
   @Public()
   @SkipThrottle()
   @Get()
   async health() {
     // One ping checks the API and the DB; the mobile app calls this every 10 min while open.
+    // cache: ok = Redis connected, off = REDIS_URL not set, down = set but unreachable (the API still works).
+    const cache = !this.cache.redis ? 'off' : this.cache.available ? 'ok' : 'down';
     const started = Date.now();
     try {
       await this.prisma.client.$queryRaw`SELECT 1`;
     } catch {
-      throw new ServiceUnavailableException({ status: 'error', db: 'down', time: new Date().toISOString() });
+      throw new ServiceUnavailableException({ status: 'error', db: 'down', cache, time: new Date().toISOString() });
     }
-    return { status: 'ok', db: 'ok', dbMs: Date.now() - started, time: new Date().toISOString() };
+    return { status: 'ok', db: 'ok', dbMs: Date.now() - started, cache, time: new Date().toISOString() };
   }
 }
 
