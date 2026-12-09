@@ -3,10 +3,13 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { APP_CONFIG, AppConfig } from '../../shared/config/app-config';
 import { Errors } from '../../shared/domain/errors';
+import { CacheService } from '../../shared/infrastructure/cache/cache.service';
 import { UserOnly } from '../../shared/presentation/http/auth.decorators';
 import { PlacesService } from './application/places.port';
-import { CachedPlacesService } from './infrastructure/cached-places.service';
+import { CachedPlacesService, UPSTREAM_PLACES } from './infrastructure/cached-places.service';
+import { GeoapifyPlacesService } from './infrastructure/geoapify-places.service';
 import { GooglePlacesService } from './infrastructure/google-places.service';
 
 const sessionToken = z.string().min(8).max(64);
@@ -16,7 +19,7 @@ class PlaceIdDto extends createZodDto(z.object({ placeId: z.string().min(10).max
 
 /**
  * Address search for job posting. Use one sessionToken (any random string) per
- * search: the autocomplete calls plus the final details call (Google bills per session).
+ * search: the autocomplete calls plus the final details call (Google bills per session; Geoapify ignores it).
  */
 @ApiTags('Places')
 @ApiBearerAuth()
@@ -42,6 +45,14 @@ export class PlacesController {
 
 @Module({
   controllers: [PlacesController],
-  providers: [GooglePlacesService, { provide: PlacesService, useClass: CachedPlacesService }],
+  providers: [
+    {
+      provide: UPSTREAM_PLACES,
+      inject: [APP_CONFIG, CacheService],
+      useFactory: (config: AppConfig, cache: CacheService) =>
+        config.PLACES_PROVIDER === 'google' ? new GooglePlacesService(config) : new GeoapifyPlacesService(config, cache),
+    },
+    { provide: PlacesService, useClass: CachedPlacesService },
+  ],
 })
 export class PlacesModule {}

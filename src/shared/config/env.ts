@@ -64,8 +64,10 @@ export const envSchema = z.object({
     .optional()
     .transform((v) => (v === undefined ? undefined : v === 'true')),
 
-  // External services
-  GOOGLE_MAPS_API_KEY: z.string().min(1),
+  // External services. Address search: Geoapify (free tier) by default, or Google Places (New).
+  PLACES_PROVIDER: z.enum(['geoapify', 'google']).default('geoapify'),
+  GEOAPIFY_API_KEY: optionalString,
+  GOOGLE_MAPS_API_KEY: optionalString,
 
   // Retention
   ID_DOCUMENT_RETENTION_DAYS_REJECTED: z.coerce.number().int().nonnegative().default(30),
@@ -97,6 +99,10 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     throw new Error(`Invalid environment configuration:\n${lines.join('\n')}`);
   }
   const env = result.data;
+  const placesKey = env.PLACES_PROVIDER === 'google' ? 'GOOGLE_MAPS_API_KEY' : 'GEOAPIFY_API_KEY';
+  if (!env[placesKey]) {
+    throw new Error(`Invalid environment configuration:\n  - ${placesKey}: required when PLACES_PROVIDER=${env.PLACES_PROVIDER}`);
+  }
   if (env.DEV_FAKE_GOOGLE_LOGIN && env.NODE_ENV === 'production') {
     throw new Error('Invalid environment configuration:\n  - DEV_FAKE_GOOGLE_LOGIN must not be enabled in production');
   }

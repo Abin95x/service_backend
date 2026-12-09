@@ -52,7 +52,7 @@ Features: `auth`, `users`, `places`, `legal`, `categories`, `providers`, `jobs` 
 | Audit | Every admin write is logged in the same transaction. `admin_audit_logs` is append-only (DB trigger). Viewing ID documents is also logged. |
 | Breach hook | `BreachResponseService.report()` records a `security_incidents` row, logs it, and alerts by email/webhook for MEDIUM+. |
 | Rate limits | 120/min default; auth 10/min (admin login 5/min); uploads 20/min; chat REST 60/min; sockets 20-event burst, 2/s refill. |
-| Address search | `GET /places/autocomplete` and `GET /places/:placeId` proxy Google Places (New), restricted to Australia; the Maps key never reaches the app. |
+| Address search | `GET /places/autocomplete` and `GET /places/:placeId` proxy Geoapify (default, `PLACES_PROVIDER=geoapify`, results biased to Australia) or Google Places (New) (`PLACES_PROVIDER=google`); the key never reaches the app. |
 | Push | The app registers Expo push tokens; they're sent through Expo's push service (`EXPO_ACCESS_TOKEN` optional). Raw FCM tokens go through Firebase if configured. |
 | Errors | Always `{ statusCode, code, message, details?, path, timestamp, requestId }`. |
 

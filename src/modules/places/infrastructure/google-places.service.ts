@@ -17,7 +17,7 @@ export class GooglePlacesService extends PlacesService {
 
   constructor(@Inject(APP_CONFIG) config: AppConfig) {
     super();
-    this.key = config.GOOGLE_MAPS_API_KEY;
+    this.key = config.GOOGLE_MAPS_API_KEY ?? '';
   }
 
   async autocomplete(input: string, sessionToken: string): Promise<PlaceSuggestion[]> {
